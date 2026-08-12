@@ -7,6 +7,8 @@
 // @match        https://developers.mydatakorea.org/mdtb/myp/tem/ddm/FMTM0201W*
 // @run-at       document-start
 // @grant        none
+// @updateURL    https://raw.githubusercontent.com/drsmin/data-01/refs/heads/master/tampermonkey/mydataTestAutomation.js
+// @downloadURL  https://raw.githubusercontent.com/drsmin/data-01/refs/heads/master/tampermonkey/mydataTestAutomation.js
 // ==/UserScript==
 
 (function () {

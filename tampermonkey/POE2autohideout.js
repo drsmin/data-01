@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         POE1&2 Alert (WS → XHR → alert)
-// @version      2026-10-14-001
+// @version      2026-10-14-002
 // @description  POE1/POE2 live search alert & auto hideout
 // @match        https://poe.kakaogames.com/trade2/search/poe2/*/live
 // @match        https://poe.kakaogames.com/trade/search/*/live
@@ -37,6 +37,23 @@
     // 재우고 싶은데, 전체를 끄면 다른 탭까지 같이 죽는다.
     let autoHideoutArmed = false;
     let tabEnabled = true;
+
+    // 자동 재활성화 스위치. 이동 1회 후 자동으로 꺼진 "모든 탭" 을
+    // 쿨다운(COOLDOWN_MS)이 끝나는 시점에 다시 켠다.
+    //
+    //   rearmEnabled — 탭 간 공유되고 localStorage 에 남는다. 기본값 OFF.
+    //
+    // 켜 두면 자리를 비워도 매물이 뜰 때마다 계속 이동한다 (DISARM_AFTER_TELEPORT 의
+    // 정지점을 시간차로 되살리는 셈이다). 그래서 기본은 OFF 이고, 사람이 직접 켜야 한다.
+    //
+    // 예약은 이동한 탭 하나만 건다. 그 탭이 "모든 탭" 을 켜면 저장소를 타고 나머지가 따라온다.
+    // 이동한 탭을 그 사이 닫으면 재활성화도 없다 (닫는 건 멈추라는 뜻으로 본다).
+    let rearmEnabled = false;
+
+    let rearmTimeoutId = null;   // 재활성화 예약
+    let rearmTickId = null;      // 남은 초 표시 갱신
+    let rearmAt = null;          // 재활성화 예정 시각(ms)
+    let rearmSeq = null;         // 예약 시점의 armedChangeSeq
 
     // 홈(파인 면)의 색. 카드 바탕이 무엇이냐에 따라 같이 움직인다.
     function wellBg() {
@@ -102,6 +119,7 @@
     // storage 이벤트는 값을 바꾼 탭에서는 발화하지 않으므로 그대로 브로드캐스트로 쓴다.
     const LS_ARMED = 'poeAutoHideout.armed';            // '1' | '0'
     const LS_LAST_TELEPORT = 'poeAutoHideout.lastTeleport';  // epoch ms 문자열
+    const LS_REARM = 'poeAutoHideout.rearm';            // '1' | '0'
 
 
     /*********************************************************
@@ -297,7 +315,7 @@
     const PANEL_W = 216;
 
     // 접혔을 때의 대략 높이. offsetHeight 를 못 읽는 경우의 보수적 하한이다.
-    const PANEL_H = 120;
+    const PANEL_H = 160;
 
     const CARD_BG = 'rgba(38, 44, 56, 0.97)';          // 배경보다 밝다
 
@@ -542,6 +560,7 @@ transition: left .15s ease;
 
     const allSw = makeSwitch('all', '모든 탭');
     const tabSw = makeSwitch('tab', '이 탭');
+    const rearmSw = makeSwitch('rearm', '30초 후 다시 켜기');
 
     // 3단째. 아래 상세만 여닫는다. 이 버튼 자체는 상세 위에 고정이라
     // 열든 접든 자리가 안 움직인다 — 접으려고 누른 곳에 다른 게 오면 안 된다.
@@ -644,6 +663,7 @@ text-align: right;
     panel.appendChild(caption);
     panel.appendChild(allSw.row);
     panel.appendChild(tabSw.row);
+    panel.appendChild(rearmSw.row);
     panel.appendChild(detailBtn);
     panel.appendChild(details);
 
@@ -697,6 +717,14 @@ text-align: right;
         if (swallowClickAfterDrag()) return;
 
         setTabEnabled(!tabEnabled, '버튼 클릭');
+
+    };
+
+    rearmSw.row.onclick = () => {
+
+        if (swallowClickAfterDrag()) return;
+
+        setRearm(!rearmEnabled, '버튼 클릭');
 
     };
 
@@ -931,6 +959,22 @@ text-align: right;
         // (미리 꺼둘 수 있다) 지금은 결정권이 없다는 걸 흐림으로 말한다.
         tabSw.row.style.opacity = autoHideoutArmed ? '1' : '0.4';
 
+        // 재활성화 스위치. 예약이 걸려 있으면 ON 대신 남은 초를 보여준다 —
+        // "모든 탭" 이 OFF 인데 왜 곧 켜지는지가 화면에서 바로 읽혀야 한다.
+        paintSwitch(rearmSw, rearmEnabled, C.green,
+                    'linear-gradient(180deg, #5fd472 0%, #3aa64d 100%)');
+
+        rearmSw.row.style.background = well;
+        rearmSw.row.style.border = WELL_BORDER;
+
+        if (rearmEnabled && rearmAt !== null) {
+
+            const left = Math.max(0, Math.ceil((rearmAt - Date.now()) / 1000));
+
+            rearmSw.state.textContent = `${left}s`;
+
+        }
+
         // 카드가 빛나는 건 "지금 여기서 실제로 이동한다" 는 뜻이어야 한다.
         // 모든 탭만 켜진 상태에서 빛나면 재워둔 탭이 작동 중인 것처럼 보인다.
         panel.style.background = active ? CARD_BG_ON : CARD_BG;
@@ -976,6 +1020,13 @@ text-align: right;
         autoHideoutArmed = state;
         armedChangeSeq++;
 
+        // 스위치가 바뀌면 걸려 있던 재활성화는 의미를 잃는다.
+        //   사람이 켰다 → 이미 켜져 있다
+        //   사람이 껐다 → 그 뜻이 최신이다
+        //   재활성화가 켰다 → 할 일을 마쳤다
+        // 이동 직후의 자동 해제도 여기를 지나지만, 예약은 그 뒤에 걸리므로 영향이 없다.
+        cancelRearm();
+
         // 끄면 대기 중이거나 예약된 텔레포트도 함께 취소한다.
         // 다른 탭이 껐을 때도 이 경로를 타므로 예약된 클릭이 확실히 취소된다.
         if (!state) cancelHideout();
@@ -990,6 +1041,132 @@ text-align: right;
         applyAutoHideout(state, reason);
 
         lsWrite(LS_ARMED, state ? '1' : '0');
+
+    }
+
+
+    /*********************************************************
+     * 자동 재활성화
+     *********************************************************/
+    // 이 탭에만 적용한다 (다른 탭에서 온 변경을 반영할 때도 이쪽).
+    function applyRearm(state, reason) {
+
+        log('UI', `30초 후 다시 켜기 ${state ? 'ON' : 'OFF'}`
+            + (reason ? ` — ${reason}` : ''));
+
+        rearmEnabled = state;
+
+        // 끄는 순간 걸려 있던 예약도 취소한다. 안 그러면 방금 껐는데 몇 초 뒤에 켜진다.
+        if (!state) cancelRearm();
+
+        renderControls();
+
+    }
+
+    function setRearm(state, reason) {
+
+        applyRearm(state, reason);
+
+        lsWrite(LS_REARM, state ? '1' : '0');
+
+    }
+
+    function readSharedRearm() {
+
+        return lsRead(LS_REARM) === '1';
+
+    }
+
+    function cancelRearm() {
+
+        if (rearmTimeoutId !== null) {
+
+            clearTimeout(rearmTimeoutId);
+            rearmTimeoutId = null;
+
+        }
+
+        if (rearmTickId !== null) {
+
+            clearTimeout(rearmTickId);
+            rearmTickId = null;
+
+        }
+
+        if (rearmAt === null) return;
+
+        rearmAt = null;
+        rearmSeq = null;
+
+        renderControls();
+
+    }
+
+    // 남은 초를 1초마다 다시 그린다. setInterval 대신 setTimeout 을 잇는다 —
+    // 취소 지점이 하나뿐이라 새는 타이머가 안 생긴다.
+    function scheduleRearmTick() {
+
+        rearmTickId = setTimeout(() => {
+
+            rearmTickId = null;
+
+            if (rearmAt === null) return;
+
+            renderControls();
+            scheduleRearmTick();
+
+        }, 1000);
+
+    }
+
+    // 이동 후 자동으로 꺼진 직후에 부른다. 쿨다운이 끝나는 시점에 다시 켠다.
+    // 쿨다운과 맞추는 이유: 그보다 일찍 켜도 쿨다운에 막혀 이동하지 않으니
+    // "켜져 있는데 안 움직이는" 헷갈리는 구간만 생긴다.
+    function scheduleRearm(itemId) {
+
+        if (!rearmEnabled) return;
+
+        cancelRearm();
+
+        const last = getLastTeleportMs();
+        const delay = last === null
+            ? COOLDOWN_MS
+            : Math.max(0, last + COOLDOWN_MS - Date.now());
+
+        rearmAt = Date.now() + delay;
+        rearmSeq = armedChangeSeq;
+
+        log('UI', `${Math.ceil(delay / 1000)}s 후 모든 탭 자동이동을 다시 켠다`
+            + ` id=${shortId(itemId)}`);
+
+        rearmTimeoutId = setTimeout(() => {
+
+            rearmTimeoutId = null;
+
+            const seq = rearmSeq;
+
+            // 표시용 상태를 먼저 비운다. 아래에서 켜든 안 켜든 예약은 끝났다.
+            cancelRearm();
+
+            if (!rearmEnabled) return;
+
+            // 그 사이 누가(사람이든 다른 탭이든) 스위치를 건드렸으면 그쪽이 최신 의사다.
+            // applyAutoHideout 이 예약을 취소하므로 보통 여기까지 오지 않지만,
+            // 저장소를 못 쓰는 환경 등 예외 경로를 위해 한 번 더 본다.
+            if (armedChangeSeq !== seq || autoHideoutArmed) {
+
+                log('UI', '재활성화 생략: 그 사이 스위치가 바뀌었다');
+                return;
+
+            }
+
+            setAutoHideout(true, `쿨다운 종료 — 자동으로 다시 켬 id=${shortId(itemId)}`);
+
+        }, delay);
+
+        scheduleRearmTick();
+
+        renderControls();
 
     }
 
@@ -1392,6 +1569,9 @@ text-align: right;
         // 이 시점 이후의 스위치 변경은 전부 사용자(또는 다른 탭)의 뜻이다.
         pendingTeleport.seq = armedChangeSeq;
 
+        // 자동으로 끈 경우에만 재활성화를 건다. 원래 꺼져 있었으면 켤 이유가 없다.
+        if (pendingTeleport.turnedOff) scheduleRearm(itemId);
+
     }
 
 
@@ -1419,6 +1599,10 @@ text-align: right;
         const p = pendingTeleport;
 
         pendingTeleport = null;
+
+        // 이동하지 않았으니 재활성화 예약도 의미가 없다. 아래에서 바로 되켜거나,
+        // 사용자가 그 사이 바꿨다면 그대로 둔다.
+        cancelRearm();
 
         fail('HIDEOUT',
              `이동 실패: 거래소가 HTTP ${status} 로 거절했다 id=${shortId(p.id)}`
@@ -2487,6 +2671,10 @@ text-align: right;
                 applyAutoHideout(armed, '다른 탭에서 저장소 초기화');
             }
 
+            const rearm = readSharedRearm();
+
+            if (rearm !== rearmEnabled) applyRearm(rearm, '다른 탭에서 저장소 초기화');
+
             return;
 
         }
@@ -2499,6 +2687,18 @@ text-align: right;
             if (next === autoHideoutArmed) return;
 
             applyAutoHideout(next, '다른 탭에서 변경');
+
+            return;
+
+        }
+
+        if (e.key === LS_REARM) {
+
+            const next = e.newValue === '1';
+
+            if (next === rearmEnabled) return;
+
+            applyRearm(next, '다른 탭에서 변경');
 
             return;
 
@@ -2565,6 +2765,10 @@ text-align: right;
             sharedArmed === true,
             sharedArmed === null ? '초기화' : '다른 탭 상태 적용'
         );
+
+        // 재활성화 설정은 탭을 새로 열어도 유지된다. 예약 자체는 이어받지 않는다
+        // (이동한 탭만 건다 — "자동 재활성화" 참고).
+        if (readSharedRearm()) applyRearm(true, '저장된 설정 적용');
 
         // 다른 탭의 이동을 오버레이에 반영한다 (쿨다운은 이미 공유 상태다).
         const sharedTeleportMs = readSharedTeleportMs();

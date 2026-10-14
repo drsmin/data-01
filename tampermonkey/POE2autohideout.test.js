@@ -335,11 +335,21 @@ function makeTab(name, store, clock, src = SRC, opts = {}) {
     // 스위치는 글자가 아니라 손잡이 위치가 상태다. 둘 다 볼 수 있게 열어둔다.
     tab.armedText = () => byClass('poe-state-all').textContent;
     tab.tabText = () => byClass('poe-state-tab').textContent;
+    tab.rearmText = () => byClass('poe-state-rearm').textContent;
 
     tab.knobAt = (key) => byClass(`poe-knob-${key}`).style.left;
 
     tab.clickToggle = () => tab.btn.onclick();
     tab.clickTabToggle = () => tab.tabBtn.onclick();
+    tab.clickRearmToggle = () => byClass('poe-switch-rearm').onclick();
+
+    // 이동 1회를 끝까지 돌린다: 행 렌더링 → 라이브 푸시 → fetch → 예약된 클릭 실행.
+    tab.teleportOnce = async (id) => {
+        tab.addRow(id);
+        tab.livePush(id);
+        await tab.feed(id, new Date().toISOString());
+        clock.flush();
+    };
 
     // 특정 id 의 결과 행이 이미 렌더링돼 있는 것처럼 만든다.
     // 실제 마크업(POE1·POE2 동일):
@@ -1312,6 +1322,94 @@ function section(title) {
     check('누락 경고 1회',
           Nm.logs.filter(([lvl, m]) =>
               lvl === 'warn' && m.includes('GM_notification 을 쓸 수 없다')).length, 1);
+
+    section('T45: 재활성화 기본값은 OFF — 이동 후 꺼진 채로 남는다');
+    const storeR0 = makeSharedStore();
+    const clockR0 = makeClock();
+
+    const R0 = makeTab('R0', storeR0, clockR0);
+    check('재활성화 OFF 로 시작', R0.rearmText(), 'OFF');
+
+    R0.clickToggle();
+    await R0.teleportOnce('10'.repeat(32));
+    check('이동 후 OFF', R0.armedText(), 'OFF');
+    check('예약된 타이머 없음', clockR0.pending(), 0);
+
+    section('T46: 재활성화 ON — 쿨다운이 끝나면 모든 탭이 다시 켜진다');
+    const storeR1 = makeSharedStore();
+    const clockR1 = makeClock();
+
+    const R1 = makeTab('R1', storeR1, clockR1);
+    const R1b = makeTab('R1b', storeR1, clockR1);
+
+    R1.clickRearmToggle();
+    check('재활성화 ON', R1.rearmText(), 'ON');
+    check('다른 탭에도 전파', R1b.rearmText(), 'ON');
+    check('저장소에 기록', storeR1.dump()['poeAutoHideout.rearm'], '1');
+
+    R1.clickToggle();
+    await R1.teleportOnce('11'.repeat(32));
+    check('이동 직후 OFF', R1.armedText(), 'OFF');
+    check('다른 탭도 OFF', R1b.armedText(), 'OFF');
+    check('남은 초 표시', /^\d+s$/.test(R1.rearmText()), true);
+
+    clockR1.flush();                       // 재활성화 실행
+    check('다시 ON', R1.armedText(), 'ON');
+    check('다른 탭도 다시 ON', R1b.armedText(), 'ON');
+    check('표시가 ON 으로 돌아옴', R1.rearmText(), 'ON');
+    check('재활성화 로그',
+          R1.logs.some(([, m]) => m.includes('자동으로 다시 켬')), true);
+
+    clockR1.flush();
+    check('남은 타이머 없음 (틱이 새지 않는다)', clockR1.pending(), 0);
+
+    section('T47: 기다리는 사이 사람이 스위치를 건드리면 재활성화하지 않는다');
+    const storeR2 = makeSharedStore();
+    const clockR2 = makeClock();
+
+    const R2 = makeTab('R2', storeR2, clockR2);
+    R2.clickRearmToggle();
+    R2.clickToggle();
+    await R2.teleportOnce('12'.repeat(32));
+
+    R2.clickToggle();                      // 사람이 직접 켰다가
+    R2.clickToggle();                      // 다시 껐다
+    clockR2.flush();
+    check('사람이 끈 상태가 유지된다', R2.armedText(), 'OFF');
+
+    section('T48: 기다리는 사이 재활성화 스위치를 끄면 예약이 취소된다 (다른 탭에서 꺼도)');
+    const storeR3 = makeSharedStore();
+    const clockR3 = makeClock();
+
+    const R3 = makeTab('R3', storeR3, clockR3);
+    const R3b = makeTab('R3b', storeR3, clockR3);
+    R3.clickRearmToggle();
+    R3.clickToggle();
+    await R3.teleportOnce('13'.repeat(32));
+
+    R3b.clickRearmToggle();                // 다른 탭에서 끈다
+    check('이동한 탭의 재활성화도 OFF', R3.rearmText(), 'OFF');
+    clockR3.flush();
+    check('켜지지 않는다', R3.armedText(), 'OFF');
+
+    section('T49: 이동이 404 로 실패하면 즉시 되켜지고 예약은 취소된다');
+    const storeR4 = makeSharedStore();
+    const clockR4 = makeClock();
+
+    const R4 = makeTab('R4', storeR4, clockR4);
+    R4.clickRearmToggle();
+    R4.clickToggle();
+    await R4.teleportOnce('14'.repeat(32));
+    R4.whisper(404);
+    check('즉시 ON (실패 되돌림)', R4.armedText(), 'ON');
+    check('재활성화 표시는 ON (예약 없음)', R4.rearmText(), 'ON');
+    clockR4.flush();
+    check('재활성화 로그 없음',
+          R4.logs.some(([, m]) => m.includes('자동으로 다시 켬')), false);
+
+    section('T50: 재활성화 설정은 새로 연 탭에도 이어진다');
+    const R4c = makeTab('R4c', storeR4, clockR4);
+    check('새 탭도 ON', R4c.rearmText(), 'ON');
 
     section('A 탭 로그 전문 (형식 눈으로 확인용)');
     for (const [lvl, m] of A.logs) console.log(`  [${lvl}] ${m}`);

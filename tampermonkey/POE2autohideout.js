@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         POE1&2 Alert (WS → XHR → alert)
-// @version      2026-08-06-001
+// @version      2026-10-14-001
 // @description  POE1/POE2 live search alert & auto hideout
 // @match        https://poe.kakaogames.com/trade2/search/poe2/*/live
 // @match        https://poe.kakaogames.com/trade/search/*/live
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
+// @grant        GM_notification
 // @connect      127.0.0.1
 // @updateURL    https://raw.githubusercontent.com/drsmin/data-01/refs/heads/master/tampermonkey/POE2autohideout.js
 // @downloadURL  https://raw.githubusercontent.com/drsmin/data-01/refs/heads/master/tampermonkey/POE2autohideout.js
@@ -1542,6 +1543,8 @@ text-align: right;
     /*********************************************************
      * 알림
      *********************************************************/
+    let gmNotifyMissingReported = false;
+
     function focusTab(itemName) {
 
         try {
@@ -1552,6 +1555,41 @@ text-align: right;
 
             // 이전에는 통째로 삼켰다. 탭 제목이 안 바뀌는 이유를 알 수 없었다.
             warn('ALERT', '탭 제목 변경 실패', e);
+
+        }
+
+        // 제목만 바꾸면 다른 탭을 보고 있을 때 눈에 안 띈다. 그런데 페이지 스크립트는
+        // 다른 탭을 앞으로 가져올 수 없다 (window.focus() 는 브라우저가 막는다).
+        // Tampermonkey 의 highlight 는 확장 권한으로 이 탭을 활성화하고 창에 포커스를 준다.
+        //
+        // text 없이 highlight 만 준다 — 데스크톱 알림은 로컬 서버 몫이라 중복으로 띄우지 않는다.
+        // 탭이 활성화되면 창 제목이 위의 🔔🔔 제목이 되므로, 로컬 서버는 그 제목으로
+        // 창을 찾아 OS 전면으로 끌어온다.
+        if (typeof GM_notification !== 'function') {
+
+            if (!gmNotifyMissingReported) {
+
+                gmNotifyMissingReported = true;
+
+                warn('ALERT', 'GM_notification 을 쓸 수 없다'
+                     + ' — @grant GM_notification 누락이거나 Tampermonkey 가 비활성 상태다.'
+                     + ' 탭 활성화 없이 제목만 바꾼다 (이후 동일 경고는 생략)');
+
+            }
+
+            return;
+
+        }
+
+        try {
+
+            GM_notification({ highlight: true });
+
+            log('ALERT', '탭 활성화 요청');
+
+        } catch (e) {
+
+            warn('ALERT', '탭 활성화 실패', e);
 
         }
 

@@ -264,14 +264,19 @@ function makeTab(name, store, clock, src = SRC, opts = {}) {
         'window', 'document', 'localStorage', 'console',
         'Response', 'MouseEvent', 'MutationObserver', 'CSS',
         'setTimeout', 'clearTimeout', 'GM_xmlhttpRequest', 'GM_info',
-        'WebSocket', 'EventTarget', 'PerformanceObserver',
+        'WebSocket', 'EventTarget', 'PerformanceObserver', 'GM_notification',
         src);
+
+    // 탭 활성화 요청(highlight)을 기록한다. opts.noNotify 면 @grant 누락을 흉내 낸다.
+    tab.notifications = [];
+    tab.document = document;
 
     fn(window, document, tab.localStorage, console_,
        Response, MouseEvent, MutationObserver, { escape: (s) => s },
        clock.setTimeout, clock.clearTimeout,
        () => {}, { script: { version: 'test' } },
-       WebSocket_, EventTarget_, PerformanceObserver_);
+       WebSocket_, EventTarget_, PerformanceObserver_,
+       opts.noNotify ? undefined : (o) => tab.notifications.push(o));
 
     // 생성 순서가 아니라 클래스명으로 찾는다. 오버레이에 노드가 늘어도 안 깨진다.
     const byClass = (c) => created.find((e) => e.className === c);
@@ -1276,6 +1281,37 @@ function section(title) {
     check('확인 불가 경고를 남긴다',
           Ns.logs.some(([lvl, m]) =>
               lvl === 'warn' && m.includes('응답 코드를 읽을 수 없다')), true);
+
+    section('T43: 알림이 나가면 그 탭 활성화를 요청한다 (데스크톱 알림은 띄우지 않는다)');
+    const storeNotify = makeSharedStore();
+    const clockNotify = makeClock();
+
+    const Nt = makeTab('Nt', storeNotify, clockNotify);
+
+    const idNt = 'ab'.repeat(32);
+    Nt.addRow(idNt);
+    Nt.livePush(idNt);
+    await Nt.feed(idNt, new Date().toISOString());
+
+    check('highlight 요청 1회', Nt.notifications, [{ highlight: true }]);
+    check('제목에 표식', Nt.document.title.startsWith('🔔🔔'), true);
+
+    section('T44: GM_notification 이 없으면 제목만 바꾸고 경고는 한 번만 남긴다');
+    const storeNotifyOff = makeSharedStore();
+    const clockNotifyOff = makeClock();
+
+    const Nm = makeTab('Nm', storeNotifyOff, clockNotifyOff, SRC, { noNotify: true });
+
+    for (const id of ['cd'.repeat(32), 'ef'.repeat(32)]) {
+        Nm.addRow(id);
+        Nm.livePush(id);
+        await Nm.feed(id, new Date().toISOString());
+    }
+
+    check('제목에 표식', Nm.document.title.startsWith('🔔🔔'), true);
+    check('누락 경고 1회',
+          Nm.logs.filter(([lvl, m]) =>
+              lvl === 'warn' && m.includes('GM_notification 을 쓸 수 없다')).length, 1);
 
     section('A 탭 로그 전문 (형식 눈으로 확인용)');
     for (const [lvl, m] of A.logs) console.log(`  [${lvl}] ${m}`);

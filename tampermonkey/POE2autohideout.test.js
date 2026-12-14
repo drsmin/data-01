@@ -126,6 +126,7 @@ function makeTab(name, store, clock, src = SRC, opts = {}) {
         addEventListener: (type, fn) => docListeners.push({ type, fn }),
         createElement() { const e = el(); created.push(e); return e; },
         querySelector(sel) {
+            if (sel === 'button.search-btn') return tab.searchBtn || null;
             const m = /data-id="([^"]+)"/.exec(sel);
             if (!m) return null;
             return rows.get(m[1]) || null;
@@ -133,10 +134,18 @@ function makeTab(name, store, clock, src = SRC, opts = {}) {
     };
 
     const listeners = [];
+
+    // 탭 전용 sessionStorage. opts.session 을 넘기면 "같은 탭 새로고침" 을 흉내 낸다.
+    const session = opts.session || new Map();
     const window = {
         innerWidth: opts.width || 1728,
         innerHeight: opts.height || 1084,
         addEventListener: (type, fn) => listeners.push({ type, fn }),
+        location: { pathname: opts.path || '' },
+        sessionStorage: {
+            getItem: (k) => (session.has(k) ? session.get(k) : null),
+            setItem: (k, v) => session.set(k, String(v)),
+        },
     };
 
     const tab = { name, logs, clicks, rows };
@@ -342,6 +351,30 @@ function makeTab(name, store, clock, src = SRC, opts = {}) {
     tab.clickToggle = () => tab.btn.onclick();
     tab.clickTabToggle = () => tab.tabBtn.onclick();
     tab.clickRearmToggle = () => byClass('poe-switch-rearm').onclick();
+
+    // 주기 검색
+    tab.session = session;
+    tab.window = window;
+    tab.pollText = () => byClass('poe-state-poll').textContent;
+    tab.pollValue = () => byClass('poe-v-poll').textContent;
+    tab.clickPollToggle = () => byClass('poe-switch-poll').onclick();
+    tab.clickPollInterval = () => byClass('poe-poll-interval').onclick();
+    tab.pollIntervalText = () => byClass('poe-poll-interval').textContent;
+    tab.searchClicks = 0;
+    tab.addSearchButton = () => {
+        tab.searchBtn = { disabled: false, click() { tab.searchClicks++; } };
+    };
+
+    // 거래소 search 요청의 응답 코드 (PerformanceObserver 경유).
+    tab.searchStatus = (status, api = 'trade2') => {
+        tab.perfObserver.cb({
+            getEntries: () => [{
+                name: `https://poe.kakaogames.com/api/${api}/search/poe2/Standard`,
+                responseStatus: status,
+                startTime: performance.now(),
+            }],
+        });
+    };
 
     // 이동 1회를 끝까지 돌린다: 행 렌더링 → 라이브 푸시 → fetch → 예약된 클릭 실행.
     tab.teleportOnce = async (id) => {
@@ -1410,6 +1443,166 @@ function section(title) {
     section('T50: 재활성화 설정은 새로 연 탭에도 이어진다');
     const R4c = makeTab('R4c', storeR4, clockR4);
     check('새 탭도 ON', R4c.rearmText(), 'ON');
+
+    // ==================== 주기 검색 (라이브 대용) ====================
+    const NORMAL = '/trade2/search/poe2/Standard/abcDEF123';
+    const LIVE = '/trade2/search/poe2/Standard/abcDEF123/live';
+    const ago = (ms) => new Date(Date.now() - ms).toISOString();
+
+    section('T51: 기본값 — 주기 검색 OFF, 간격 30초');
+    const storeQ0 = makeSharedStore();
+    const clockQ0 = makeClock();
+    const Q0 = makeTab('Q0', storeQ0, clockQ0, SRC, { path: NORMAL });
+    Q0.addSearchButton();
+    check('OFF 로 시작', Q0.pollText(), 'OFF');
+    check('간격 표시', Q0.pollIntervalText().startsWith('간격 30초'), true);
+    clockQ0.flush();
+    check('검색 안 누름', Q0.searchClicks, 0);
+
+    section('T52: 켜면 곧바로 한 번, 그 뒤 간격마다 검색 버튼을 누른다');
+    Q0.clickPollToggle();
+    check('ON 상태는 남은 초로 보인다', /^\d+s$/.test(Q0.pollText()), true);
+    check('탭 저장소에 기록', Q0.session.get('poeAutoHideout.poll'), '1');
+    clockQ0.flush();
+    check('검색 1회', Q0.searchClicks, 1);
+    check('검색 로그', Q0.logs.some(([, m]) => m.includes('[POLL] 검색 #1')), true);
+    storeQ0.forTab({ fire() {} }).removeItem('poeAutoHideout.pollLast');  // 탭 간 간격 제한 해제
+    clockQ0.flush();
+    check('다음 간격에 또 검색', Q0.searchClicks, 2);
+
+    section('T53: 새로 올라온 매물 + 모든 탭 ON → 은신처 버튼 클릭 (라이브 푸시 없이)');
+    Q0.clickToggle();                       // 모든 탭 ON
+    const pNew = 'a1'.repeat(32);
+    Q0.addRow(pNew);
+    await Q0.feed(pNew, ago(5_000), 'trade2');
+    clockQ0.flush();
+    check('클릭됨', Q0.clicks, [pNew]);
+    check('이동 후 모든 탭 OFF', Q0.armedText(), 'OFF');
+    check('주기 검색은 계속 ON', Q0.pollText() !== 'OFF', true);
+
+    section('T54: 직전 검색 전에 이미 있던 매물은 무시한다');
+    const storeQ1 = makeSharedStore();
+    const clockQ1 = makeClock();
+    const Q1 = makeTab('Q1', storeQ1, clockQ1, SRC, { path: NORMAL });
+    Q1.addSearchButton();
+    Q1.clickToggle();
+    Q1.clickPollToggle();
+    clockQ1.flush();
+    const pOld = 'b2'.repeat(32);
+    Q1.addRow(pOld);
+    await Q1.feed(pOld, ago(10 * 60_000), 'trade2');
+    clockQ1.flush();
+    check('클릭 없음', Q1.clicks, []);
+    check('알림 없음', Q1.notifications.length, 0);
+
+    section('T55: 모든 탭 OFF 면 알림만 (이동 없음), 로컬 서버가 꺼져 있으면 데스크톱 알림');
+    const storeQ2 = makeSharedStore();
+    const clockQ2 = makeClock();
+    const Q2 = makeTab('Q2', storeQ2, clockQ2, SRC, { path: NORMAL });
+    Q2.addSearchButton();
+    Q2.clickPollToggle();
+    clockQ2.flush();
+    const pN2 = 'c3'.repeat(32);
+    Q2.addRow(pN2);
+    await Q2.feed(pN2, ago(1_000), 'trade2');
+    clockQ2.flush();
+    check('클릭 없음', Q2.clicks, []);
+    check('알림 1회', Q2.notifications.length, 1);
+    check('데스크톱 알림 본문', Q2.notifications[0] && Q2.notifications[0].text,
+          '테스트 건틀릿 40 divine');
+    check('탭 제목', Q2.document.title, '🔔🔔테스트 건틀릿 40 divine');
+
+    section('T56: 같은 매물은 다음 검색에서 다시 알리지 않는다');
+    await Q2.feed(pN2, ago(1_000), 'trade2');
+    check('알림 그대로 1회', Q2.notifications.length, 1);
+
+    section('T57: 라이브 화면에서는 검색 버튼을 누르지 않는다');
+    const storeQ3 = makeSharedStore();
+    const clockQ3 = makeClock();
+    const Q3 = makeTab('Q3', storeQ3, clockQ3, SRC, { path: LIVE });
+    Q3.addSearchButton();
+    Q3.clickPollToggle();
+    clockQ3.flush();
+    check('검색 안 누름', Q3.searchClicks, 0);
+    check('쉼 표시', Q3.pollText(), '쉼');
+
+    section('T58: 라이브 화면의 기존 동작은 그대로 — 라이브 푸시 없는 매물은 이동 안 함');
+    Q3.clickToggle();
+    const pL = 'd4'.repeat(32);
+    Q3.addRow(pL);
+    await Q3.feed(pL, ago(1_000), 'trade2');
+    clockQ3.flush();
+    check('클릭 없음', Q3.clicks, []);
+    check('라이브 푸시 확인 로그',
+          Q3.logs.some(([, m]) => m.includes('skip: 라이브')), true);
+    check('라이브 알림은 하이라이트만', Q3.notifications[0], { highlight: true });
+
+    section('T59: 429 를 받으면 쉬고, 쉬는 동안 검색하지 않는다');
+    const storeQ4 = makeSharedStore();
+    const clockQ4 = makeClock();
+    const Q4 = makeTab('Q4', storeQ4, clockQ4, SRC, { path: NORMAL });
+    Q4.addSearchButton();
+    Q4.clickPollToggle();
+    clockQ4.flush();
+    check('검색 1회', Q4.searchClicks, 1);
+    Q4.searchStatus(429);
+    check('429 표시', Q4.pollText(), '429');
+    check('상세 표시', Q4.pollValue().startsWith('429 대기 60s'), true);
+    check('경고 로그', Q4.logs.some(([l, m]) => l === 'warn' && m.includes('60s 쉰다')), true);
+    clockQ4.flush();
+    check('쉬는 중엔 검색 안 함', Q4.searchClicks, 1);
+    Q4.searchStatus(429);                   // 같은 대기 중의 429 는 폭을 늘리지 않는다
+    check('대기 폭 그대로', Q4.pollValue().startsWith('429 대기 60s'), true);
+
+    section('T60: 끄면 예약이 모두 사라진다');
+    Q4.clickPollToggle();
+    check('OFF', Q4.pollText(), 'OFF');
+    check('탭 저장소에 기록', Q4.session.get('poeAutoHideout.poll'), '0');
+    clockQ4.flush();
+    check('남은 타이머 없음', clockQ4.pending(), 0);
+    check('검색 그대로', Q4.searchClicks, 1);
+
+    section('T61: 새로고침해도 이 탭의 주기 검색은 이어진다 (다른 탭은 아님)');
+    const storeQ5 = makeSharedStore();
+    const clockQ5 = makeClock();
+    const Q5 = makeTab('Q5', storeQ5, clockQ5, SRC, { path: NORMAL });
+    Q5.clickPollToggle();
+    const Q5r = makeTab('Q5r', storeQ5, clockQ5, SRC,
+                        { path: NORMAL, session: Q5.session });
+    const Q5o = makeTab('Q5o', storeQ5, clockQ5, SRC, { path: NORMAL });
+    check('새로고침한 탭은 ON', Q5r.pollText() !== 'OFF', true);
+    check('다른 탭은 OFF', Q5o.pollText(), 'OFF');
+
+    section('T62: 간격 버튼은 값을 돌리고 모든 탭에 공유된다');
+    Q5.clickPollInterval();
+    check('30 → 45', Q5.pollIntervalText().startsWith('간격 45초'), true);
+    check('다른 탭도 45', Q5o.pollIntervalText().startsWith('간격 45초'), true);
+    check('저장', storeQ5.dump()['poeAutoHideout.pollSec'], '45');
+    const Q5n = makeTab('Q5n', storeQ5, clockQ5, SRC, { path: NORMAL });
+    check('새 탭도 45', Q5n.pollIntervalText().startsWith('간격 45초'), true);
+
+    section('T63: 검색 버튼이 없으면 경고 한 번만 남기고 계속 기다린다');
+    const storeQ6 = makeSharedStore();
+    const clockQ6 = makeClock();
+    const Q6 = makeTab('Q6', storeQ6, clockQ6, SRC, { path: NORMAL });
+    Q6.clickPollToggle();
+    clockQ6.flush();
+    clockQ6.flush();
+    check('경고 1회',
+          Q6.logs.filter(([l, m]) => l === 'warn' && m.includes('검색 버튼을 찾지 못했다')).length, 1);
+    check('상세 표시', Q6.pollValue(), '검색 버튼 없음');
+    Q6.addSearchButton();
+    clockQ6.flush();
+    check('버튼이 생기면 검색', Q6.searchClicks, 1);
+
+    section('T64: 주기 검색 중엔 소켓이 없어도 "소켓 없음" 경고를 띄우지 않는다');
+    const storeQ7 = makeSharedStore();
+    const clockQ7 = makeClock();
+    const Q7 = makeTab('Q7', storeQ7, clockQ7, SRC, { path: NORMAL });
+    Q7.clickToggle();
+    check('주기 검색 전엔 경고', Q7.detailText().includes('소켓 없음'), true);
+    Q7.clickPollToggle();
+    check('주기 검색 중엔 경고 없음', Q7.detailText().includes('소켓 없음'), false);
 
     section('A 탭 로그 전문 (형식 눈으로 확인용)');
     for (const [lvl, m] of A.logs) console.log(`  [${lvl}] ${m}`);

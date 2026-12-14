@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         POE1&2 Alert (WS → XHR → alert)
-// @version      2026-10-14-002
-// @description  POE1/POE2 live search alert & auto hideout
+// @version      2026-12-15-001
+// @description  POE1/POE2 live search alert & auto hideout (+ 일반 검색 화면 주기 검색)
 // @match        https://poe.kakaogames.com/trade2/search/poe2/*/live
 // @match        https://poe.kakaogames.com/trade/search/*/live
+// @match        https://poe.kakaogames.com/trade2/search/poe2/*
+// @match        https://poe.kakaogames.com/trade/search/*
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
 // @grant        GM_notification
@@ -120,6 +122,48 @@
     const LS_ARMED = 'poeAutoHideout.armed';            // '1' | '0'
     const LS_LAST_TELEPORT = 'poeAutoHideout.lastTeleport';  // epoch ms 문자열
     const LS_REARM = 'poeAutoHideout.rearm';            // '1' | '0'
+
+    // 주기 검색 (라이브 검색 대용) — 아래 "주기 검색" 절 참고.
+    // 오버레이가 초기화 중에 바로 읽으므로 상태는 여기서 선언한다 (TDZ 방지).
+    //
+    //   pollEnabled — 이 탭만. sessionStorage 에 남아 새로고침해도 이어진다.
+    //   간격        — 모든 탭 공유(localStorage).
+    const LS_POLL_SEC = 'poeAutoHideout.pollSec';       // 초 (문자열)
+    const LS_POLL_LAST = 'poeAutoHideout.pollLast';     // 어느 탭이든 마지막 검색 시각(ms)
+    const SS_POLL = 'poeAutoHideout.poll';              // '1' | '0' (탭 전용)
+
+    // 거래소 검색 API 는 IP 당 제한이 빡빡하다 (대략 10초 몇 회, 1분 십수 회,
+    // 5분 수십 회 수준이고 넘기면 수 분 단위로 막힌다). 탭 여러 개가 같은 IP 를
+    // 나눠 쓰므로 기본값은 넉넉하게 30초, 최소 15초.
+    const POLL_CHOICES_SEC = [15, 20, 30, 45, 60, 90, 120];
+    const POLL_DEFAULT_SEC = 30;
+
+    // 간격에 ±15% 흔들림을 준다. 정확히 같은 주기로 두드리는 건 봇처럼 보인다.
+    const POLL_JITTER = 0.15;
+
+    // 탭이 여러 개여도 검색끼리 이만큼은 떨어뜨린다 (탭 간 공유 시각 기준).
+    const POLL_MIN_GAP_MS = 5_000;
+
+    // 429 를 받으면 1분부터 두 배씩 늘려 최대 10분까지 쉰다.
+    const POLL_BACKOFF_START_MS = 60_000;
+    const POLL_BACKOFF_MAX_MS = 10 * 60_000;
+
+    // "새 매물" 판정 여유. 직전 검색 시각보다 이만큼 이전에 올라온 것까지 새로 본다
+    // (거래소 인덱싱 지연 + 시계 오차).
+    const POLL_GRACE_MS = 60_000;
+
+    let pollEnabled = false;
+    let pollIntervalSec = POLL_DEFAULT_SEC;
+    let pollTimerId = null;      // 다음 검색 예약
+    let pollTickId = null;       // 남은 초 표시 갱신
+    let pollNextAt = null;       // 다음 검색 예정 시각(ms)
+    let pollStartedAt = null;    // 켠 시각
+    let pollLastClickAt = null;  // 이 탭이 마지막으로 검색을 누른 시각
+    let pollWindowStart = null;  // 이 시각(- 여유) 이후에 올라온 매물만 새 매물
+    let pollCount = 0;           // 켠 뒤 검색 횟수
+    let pollBackoffMs = 0;       // 현재 429 백오프 폭
+    let pollBackoffUntil = 0;    // 이 시각까지 검색하지 않는다
+    let pollNote = '';           // 오버레이에 보일 한 줄 사유
 
 
     /*********************************************************
@@ -562,6 +606,44 @@ transition: left .15s ease;
     const tabSw = makeSwitch('tab', '이 탭');
     const rearmSw = makeSwitch('rearm', '30초 후 다시 켜기');
 
+    // 주기 검색 묶음. 위 세 스위치(이동 여부)와 성격이 달라 제목으로 한 번 끊는다.
+    // 주기 검색은 "매물을 찾는 방법" 이고, 찾은 뒤 이동할지는 여전히 위 스위치가 정한다.
+    const pollCaption = document.createElement('div');
+
+    pollCaption.className = 'poe-caption-poll';
+
+    pollCaption.textContent = '주기 검색 (라이브 대용)';
+
+    pollCaption.style.cssText = `
+margin: 8px 0 7px;
+color: ${C.muted};
+font-size: 9.5px;
+font-weight: 600;
+letter-spacing: 0.6px;
+`;
+
+    const pollSw = makeSwitch('poll', '이 탭 주기 검색');
+
+    // 간격은 누를 때마다 다음 값으로 돈다. 입력칸은 원격 화면에서 조준하기 어렵다.
+    const pollIntervalBtn = document.createElement('button');
+
+    pollIntervalBtn.className = 'poe-poll-interval';
+
+    pollIntervalBtn.style.cssText = `
+display: block;
+box-sizing: border-box;
+width: 100%;
+margin: 0 0 6px;
+padding: 7px 10px;
+font-family: inherit;
+font-size: 10.5px;
+font-weight: 600;
+letter-spacing: 0.3px;
+cursor: pointer;
+border-radius: 8px;
+color: ${C.text};
+`;
+
     // 3단째. 아래 상세만 여닫는다. 이 버튼 자체는 상세 위에 고정이라
     // 열든 접든 자리가 안 움직인다 — 접으려고 누른 곳에 다른 게 오면 안 된다.
     const detailBtn = document.createElement('button');
@@ -640,6 +722,7 @@ text-overflow: ellipsis;
     const vLive = addRow('Live', 'live');
     const vAlert = addRow('Alert', 'alert');
     const vTeleport = addRow('Teleport', 'teleport');
+    const vPoll = addRow('Poll', 'poll');
 
     const footer = document.createElement('div');
 
@@ -664,6 +747,9 @@ text-align: right;
     panel.appendChild(allSw.row);
     panel.appendChild(tabSw.row);
     panel.appendChild(rearmSw.row);
+    panel.appendChild(pollCaption);
+    panel.appendChild(pollSw.row);
+    panel.appendChild(pollIntervalBtn);
     panel.appendChild(detailBtn);
     panel.appendChild(details);
 
@@ -728,6 +814,22 @@ text-align: right;
 
     };
 
+    pollSw.row.onclick = () => {
+
+        if (swallowClickAfterDrag()) return;
+
+        setPoll(!pollEnabled, '버튼 클릭');
+
+    };
+
+    pollIntervalBtn.onclick = () => {
+
+        if (swallowClickAfterDrag()) return;
+
+        cyclePollInterval();
+
+    };
+
     detailBtn.onclick = () => {
 
         if (swallowClickAfterDrag()) return;
@@ -757,7 +859,9 @@ text-align: right;
     // 켜진 줄 알고 자리를 비우게 만드는 상태라 접힌 채로도 드러나야 한다.
     function renderDetailBtn() {
 
-        const blind = REQUIRE_LIVE_PUSH && hideoutActive() && liveSocketCount === 0;
+        // 주기 검색 중이면 소켓이 없어도 이동한다 — 경고할 일이 아니다.
+        const blind = REQUIRE_LIVE_PUSH && hideoutActive() && liveSocketCount === 0
+            && !pollDrivesThisPage();
 
         detailBtn.textContent = (uiCollapsed ? '자세히 보기  ▾' : '접기  ▴')
             + (blind ? '   · 소켓 없음' : '');
@@ -977,6 +1081,8 @@ text-align: right;
 
         // 카드가 빛나는 건 "지금 여기서 실제로 이동한다" 는 뜻이어야 한다.
         // 모든 탭만 켜진 상태에서 빛나면 재워둔 탭이 작동 중인 것처럼 보인다.
+        renderPollControls(well);
+
         panel.style.background = active ? CARD_BG_ON : CARD_BG;
         panel.style.border = active ? GLOW_BORDER : CARD_BORDER;
         panel.style.boxShadow = active ? GLOW_SHADOW : CARD_SHADOW;
@@ -1204,12 +1310,18 @@ text-align: right;
 
             setValue(vLive, `● ${liveSocketCount} / 푸시 ${livePushCount}`, C.green);
 
+        } else if (pollDrivesThisPage()) {
+
+            setValue(vLive, '● 없음 (주기 검색 중)', C.faint);
+
         } else {
 
             setValue(vLive, '● 소켓 없음',
                      REQUIRE_LIVE_PUSH ? C.red : C.faint);
 
         }
+
+        setValue(vPoll, pollStatusText(), pollStatusColor());
 
         setValue(vAlert, fmt(lastAlert), lastAlert ? C.text : C.faint);
         setValue(vTeleport, fmt(lastTeleport), lastTeleport ? C.text : C.faint);
@@ -1699,6 +1811,7 @@ text-align: right;
                     for (const entry of list.getEntries()) {
 
                         if (WHISPER_RE.test(entry.name)) onWhisperEntry(entry);
+                        else if (TRADE_API_RE.test(entry.name)) onTradeApiEntry(entry);
 
                     }
 
@@ -1729,7 +1842,8 @@ text-align: right;
      *********************************************************/
     let gmNotifyMissingReported = false;
 
-    function focusTab(itemName) {
+    // desktop: true 면 하이라이트와 함께 데스크톱 알림(제목/본문)도 띄운다.
+    function focusTab(itemName, desktop = false) {
 
         try {
 
@@ -1767,9 +1881,24 @@ text-align: right;
 
         try {
 
-            GM_notification({ highlight: true });
+            if (desktop) {
 
-            log('ALERT', '탭 활성화 요청');
+                GM_notification({
+                    title: 'POE 거래소 — 새 매물',
+                    text: itemName,
+                    highlight: true,
+                    timeout: 15000
+                });
+
+                log('ALERT', '탭 활성화 + 데스크톱 알림 요청 (로컬 서버 꺼짐)');
+
+            } else {
+
+                GM_notification({ highlight: true });
+
+                log('ALERT', '탭 활성화 요청');
+
+            }
 
         } catch (e) {
 
@@ -2483,6 +2612,10 @@ text-align: right;
             // 때문에 일부 id 가 소비되지 않은 채 남는다.
             const fromLive = consumeLivePush(results, url);
 
+            // 주기 검색 중이면 이 응답은 (우리 또는 사람이 누른) 일반 검색 결과다.
+            // 이때는 라이브 확인 대신 "직전 검색 이후에 올라왔는가" 로 새 매물을 가린다.
+            const pollFrom = pollNewSince();
+
             for (const r of results) {
 
                 const id = r?.id;
@@ -2522,9 +2655,17 @@ text-align: right;
 
                 const age = Date.now() - indexedMs;
 
-                // 놓친 매물을 진단하려면 왜 건너뛰었는지 남아야 한다.
-                // 페이지 최초 로드 시 과거 매물 한 묶음이 들어오므로 여기서 여러 줄 찍히는 건 정상이다.
-                if (age > MAX_ITEM_AGE_MS) {
+                // 주기 검색: 일반 검색 결과는 가격순이라 대부분 오래된 매물이다.
+                // 직전 검색 이후에 올라온 것만 새 매물로 본다. 한 줄씩 찍으면
+                // 검색 한 번에 열 줄이라 콘솔이 잠기므로 여기서는 조용히 넘긴다.
+                if (pollFrom !== null) {
+
+                    if (indexedMs < pollFrom - POLL_GRACE_MS) continue;
+
+                } else if (age > MAX_ITEM_AGE_MS) {
+
+                    // 놓친 매물을 진단하려면 왜 건너뛰었는지 남아야 한다.
+                    // 페이지 최초 로드 시 과거 매물 한 묶음이 들어오므로 여기서 여러 줄 찍히는 건 정상이다.
 
                     log(source, `skip: ${Math.round(age / 1000)}s 전 매물`
                         + ` (기준 ${MAX_ITEM_AGE_MS / 1000}s) id=${shortId(id)}`);
@@ -2549,7 +2690,7 @@ text-align: right;
                 // 이동에 성공하면 simulateHumanClick 이 스위치를 꺼서 여기서 끊긴다.
                 if (hideoutActive()) {
 
-                    if (REQUIRE_LIVE_PUSH && !fromLive.has(id)) {
+                    if (REQUIRE_LIVE_PUSH && !fromLive.has(id) && pollFrom === null) {
 
                         log('HIDEOUT', `skip: ${liveBlockReason()}`
                             + ` id=${shortId(id)}`);
@@ -2565,7 +2706,10 @@ text-align: right;
                 /**********************
                  * 알림
                  **********************/
-                focusTab(itemName + ' ' + priceText);
+                // 주기 검색은 로컬 알림 서버가 꺼져 있으면 데스크톱 알림을 대신 띄운다.
+                // 라이브 경로는 예전 그대로 둔다 (알림은 서버 몫).
+                focusTab(itemName + ' ' + priceText,
+                         pollFrom !== null && !serverAlive);
 
                 // item/price 는 기존 그대로 둔다. 아래 필드는 추가분이고,
                 // 로컬 서버가 모르는 키는 무시하므로 기존 서버와 호환된다.
@@ -2592,6 +2736,514 @@ text-align: right;
 
         }
     }
+
+    /*********************************************************
+     * 주기 검색 (라이브 검색 대용)
+     *
+     * 라이브 검색이 막혔을 때 쓰는 우회로다. 일반 검색 화면(URL 끝이 /live 가
+     * 아닌 곳)에서 지금 폼에 걸린 조건 그대로 "검색" 버튼을 일정 간격으로 누른다.
+     *
+     * 검색 API 를 직접 부르지 않고 버튼을 누르는 이유: 은신처 버튼은 사이트가
+     * 그린 결과 행 안에만 있다. 사이트가 직접 검색해야 행이 그려지고, 그래야
+     * 기존 경로(fetch 응답 후킹 → 행 대기 → 클릭)를 그대로 탈 수 있다.
+     *
+     * 새 매물 판정: 일반 검색 결과는 가격순이라 대부분 이미 본 매물이다.
+     * "직전 검색 이후(- 여유)에 올라온 매물" 만 새 것으로 친다. 라이브 검색이
+     * 새 매물만 밀어주던 것과 같은 뜻이 되도록.
+     *
+     * 이동 여부는 여전히 위의 모든 탭 / 이 탭 스위치가 정한다. 주기 검색만 켜고
+     * 모든 탭을 꺼 두면 알림만 온다.
+     *
+     * 속도 제한: 검색 응답 코드를 PerformanceObserver 로 읽어 429 면 쉰다
+     * (1분부터 두 배씩, 최대 10분). 탭 여러 개가 같은 IP 를 쓰므로 검색끼리는
+     * 탭을 가리지 않고 최소 POLL_MIN_GAP_MS 떨어뜨린다.
+     *
+     * 브라우저는 가려진 탭의 타이머를 늦춘다 (Chrome 은 5분 넘게 가려진 탭을
+     * 1분에 한 번으로 묶는다). 주기 검색 탭은 보이는 창에 두는 게 좋다.
+     *********************************************************/
+    const TRADE_API_RE = /\/api\/trade2?\/(search|fetch)\//;
+
+    function currentPath() {
+
+        try {
+
+            return (window.location && window.location.pathname) || '';
+
+        } catch (e) {
+
+            return '';
+
+        }
+
+    }
+
+    // SPA 라 주소가 바뀌어도 스크립트는 다시 돌지 않는다. 매번 지금 주소를 본다.
+    function isLivePage() {
+
+        return /\/live\/?$/.test(currentPath());
+
+    }
+
+    // 주기 검색이 이 화면의 매물 판정을 맡고 있는가.
+    function pollDrivesThisPage() {
+
+        return pollEnabled && !isLivePage();
+
+    }
+
+    // 이 시각 이후에 올라온 매물만 새 매물. 주기 검색이 아니면 null.
+    function pollNewSince() {
+
+        if (!pollDrivesThisPage()) return null;
+
+        return pollWindowStart ?? pollStartedAt ?? Date.now();
+
+    }
+
+    function ssRead(key) {
+
+        try {
+
+            return window.sessionStorage ? window.sessionStorage.getItem(key) : null;
+
+        } catch (e) {
+
+            return null;
+
+        }
+
+    }
+
+    function ssWrite(key, value) {
+
+        try {
+
+            if (window.sessionStorage) window.sessionStorage.setItem(key, value);
+
+        } catch (e) {
+
+            // 새로고침 후 이어가기만 못 할 뿐이다.
+
+        }
+
+    }
+
+    function normalizePollSec(v) {
+
+        const n = Number(v);
+
+        return POLL_CHOICES_SEC.includes(n) ? n : POLL_DEFAULT_SEC;
+
+    }
+
+    function readSharedPollSec() {
+
+        const raw = lsRead(LS_POLL_SEC);
+
+        return raw === null ? POLL_DEFAULT_SEC : normalizePollSec(raw);
+
+    }
+
+    function cyclePollInterval() {
+
+        const i = POLL_CHOICES_SEC.indexOf(pollIntervalSec);
+        const next = POLL_CHOICES_SEC[(i + 1) % POLL_CHOICES_SEC.length];
+
+        applyPollInterval(next, '버튼 클릭');
+
+        lsWrite(LS_POLL_SEC, String(next));
+
+    }
+
+    function applyPollInterval(sec, reason) {
+
+        pollIntervalSec = normalizePollSec(sec);
+
+        log('POLL', `간격 ${pollIntervalSec}s` + (reason ? ` — ${reason}` : ''));
+
+        // 걸려 있던 예약은 새 간격으로 다시 건다 (줄였는데 옛 간격을 다 기다리면 답답하다).
+        if (pollEnabled && pollTimerId !== null && Date.now() >= pollBackoffUntil) {
+
+            schedulePoll();
+
+        }
+
+        renderControls();
+
+    }
+
+    function clearPollTimers() {
+
+        if (pollTimerId !== null) {
+
+            clearTimeout(pollTimerId);
+            pollTimerId = null;
+
+        }
+
+        if (pollTickId !== null) {
+
+            clearTimeout(pollTickId);
+            pollTickId = null;
+
+        }
+
+        pollNextAt = null;
+
+    }
+
+    // ms 를 주면 그만큼 뒤, 안 주면 간격(± 흔들림) 뒤에 검색한다.
+    function schedulePoll(ms) {
+
+        clearPollTimers();
+
+        if (!pollEnabled) return;
+
+        let delay = ms;
+
+        if (delay === undefined) {
+
+            const base = pollIntervalSec * 1000;
+            const jitter = base * POLL_JITTER * (Math.random() * 2 - 1);
+
+            delay = Math.round(base + jitter);
+
+        }
+
+        delay = Math.max(500, delay);
+
+        pollNextAt = Date.now() + delay;
+        pollTimerId = setTimeout(pollTick, delay);
+
+        schedulePollDisplayTick();
+
+    }
+
+    // 남은 초를 1초마다 다시 그린다 (재활성화 표시와 같은 방식).
+    function schedulePollDisplayTick() {
+
+        if (pollTickId !== null) clearTimeout(pollTickId);
+
+        pollTickId = setTimeout(() => {
+
+            pollTickId = null;
+
+            if (!pollEnabled || pollNextAt === null) return;
+
+            renderControls();
+            setValue(vPoll, pollStatusText(), pollStatusColor());
+            schedulePollDisplayTick();
+
+        }, 1000);
+
+    }
+
+    let searchBtnMissingReported = false;
+
+    // 거래소 검색 버튼: <button class="btn search-btn"><span>검색</span></button>
+    // 클래스가 바뀌어도 버티도록 글자로 한 번 더 찾는다.
+    function findSearchButton() {
+
+        try {
+
+            const direct = document.querySelector('button.search-btn');
+
+            if (direct) return direct;
+
+            if (typeof document.querySelectorAll !== 'function') return null;
+
+            for (const b of document.querySelectorAll('button')) {
+
+                const t = (b.textContent || '').trim();
+
+                if (t === '검색' || t === 'Search') return b;
+
+            }
+
+        } catch (e) {
+
+            fail('POLL', '검색 버튼 탐색 실패', e);
+
+        }
+
+        return null;
+
+    }
+
+    function setPollNote(text) {
+
+        if (pollNote === text) return;
+
+        pollNote = text;
+        renderControls();
+        setValue(vPoll, pollStatusText(), pollStatusColor());
+
+    }
+
+    function pollTick() {
+
+        pollTimerId = null;
+
+        if (!pollEnabled) return;
+
+        const now = Date.now();
+
+        if (now < pollBackoffUntil) {
+
+            schedulePoll(pollBackoffUntil - now);
+            return;
+
+        }
+
+        if (isLivePage()) {
+
+            setPollNote('라이브 화면 — 쉼');
+            schedulePoll();
+            return;
+
+        }
+
+        // 이동이 진행 중이면 화면을 갈아엎지 않는다 (버튼이 있던 행이 사라진다).
+        if (hideoutPending) {
+
+            log('POLL', 'skip: 은신처 이동 진행 중');
+            schedulePoll(3000);
+            return;
+
+        }
+
+        // 다른 탭이 방금 검색했으면 조금 미룬다. 같은 IP 의 제한을 나눠 쓴다.
+        const sharedLast = Number(lsRead(LS_POLL_LAST));
+
+        if (Number.isFinite(sharedLast) && sharedLast > 0
+            && now - sharedLast < POLL_MIN_GAP_MS) {
+
+            schedulePoll(POLL_MIN_GAP_MS - (now - sharedLast) + randomDelay(200, 1200));
+            return;
+
+        }
+
+        const btn = findSearchButton();
+
+        if (!btn) {
+
+            if (!searchBtnMissingReported) {
+
+                searchBtnMissingReported = true;
+
+                warn('POLL', '검색 버튼을 찾지 못했다 — 화면이 아직 안 그려졌거나'
+                     + ' 마크업이 바뀌었다 (이후 동일 경고는 생략)');
+
+            }
+
+            setPollNote('검색 버튼 없음');
+            schedulePoll();
+            return;
+
+        }
+
+        // 사이트가 아직 직전 검색을 처리 중이다.
+        if (btn.disabled) {
+
+            schedulePoll(3000);
+            return;
+
+        }
+
+        // 새 매물 기준을 "직전 검색 시각" 으로 옮긴다. 응답은 클릭 뒤에 오므로 지금 옮긴다.
+        pollWindowStart = pollLastClickAt ?? pollStartedAt;
+        pollLastClickAt = now;
+        pollCount++;
+
+        lsWrite(LS_POLL_LAST, String(now));
+
+        try {
+
+            btn.click();
+
+            log('POLL', `검색 #${pollCount}`);
+            setPollNote('');
+
+        } catch (e) {
+
+            fail('POLL', '검색 버튼 클릭 실패', e);
+            setPollNote('클릭 실패');
+
+        }
+
+        schedulePoll();
+
+    }
+
+    // 거래소 search/fetch 응답 코드. 429 면 쉬고, 정상이면 백오프를 줄인다.
+    function onTradeApiEntry(entry) {
+
+        if (!pollEnabled) return;
+
+        // 켜기 전에 쌓인 기록(buffered)은 보지 않는다.
+        const at = typeof entry.startTime === 'number'
+            && typeof performance !== 'undefined' && performance.timeOrigin
+            ? performance.timeOrigin + entry.startTime
+            : Date.now();
+
+        if (pollStartedAt !== null && at < pollStartedAt) return;
+
+        const status = entry.responseStatus;
+
+        if (typeof status !== 'number' || status === 0) return;
+
+        if (status === 429) {
+
+            onPollRateLimited(entry.name);
+            return;
+
+        }
+
+        if (status < 400 && pollBackoffMs > 0 && /\/search\//.test(entry.name)) {
+
+            pollBackoffMs = Math.floor(pollBackoffMs / 2);
+
+            if (pollBackoffMs < POLL_BACKOFF_START_MS) pollBackoffMs = 0;
+
+        }
+
+    }
+
+    function onPollRateLimited(url) {
+
+        const now = Date.now();
+
+        // 한 번의 검색이 search + fetch 두 요청을 내므로 429 도 연달아 올 수 있다.
+        // 이미 쉬는 중이면 폭을 또 늘리지 않는다.
+        if (now < pollBackoffUntil) return;
+
+        pollBackoffMs = pollBackoffMs
+            ? Math.min(pollBackoffMs * 2, POLL_BACKOFF_MAX_MS)
+            : POLL_BACKOFF_START_MS;
+
+        pollBackoffUntil = now + pollBackoffMs;
+
+        warn('POLL', `HTTP 429 (속도 제한) — ${pollBackoffMs / 1000}s 쉰다`, url);
+
+        pollNote = '';
+        schedulePoll(pollBackoffMs);
+        renderControls();
+        setValue(vPoll, pollStatusText(), pollStatusColor());
+
+    }
+
+    function applyPoll(state, reason) {
+
+        log('POLL', `이 탭 주기 검색 ${state ? 'ON' : 'OFF'}`
+            + (reason ? ` — ${reason}` : ''));
+
+        pollEnabled = state;
+
+        if (state) {
+
+            pollStartedAt = Date.now();
+            pollLastClickAt = null;
+            pollWindowStart = null;
+            pollCount = 0;
+            pollNote = '';
+
+        } else {
+
+            clearPollTimers();
+
+        }
+
+        renderControls();
+        updateStatus();
+
+    }
+
+    // firstDelayMs: 첫 검색까지. 버튼으로 켤 때는 곧바로 한 번 돌려 동작을 보여준다.
+    function setPoll(state, reason, firstDelayMs = 2000) {
+
+        applyPoll(state, reason);
+
+        ssWrite(SS_POLL, state ? '1' : '0');
+
+        if (state) {
+
+            schedulePoll(firstDelayMs);
+            renderControls();
+
+        }
+
+    }
+
+    function pollStatusText() {
+
+        if (!pollEnabled) return '—';
+
+        const now = Date.now();
+
+        if (now < pollBackoffUntil) {
+
+            return `429 대기 ${Math.ceil((pollBackoffUntil - now) / 1000)}s`;
+
+        }
+
+        if (pollNote) return pollNote;
+
+        const last = pollLastClickAt
+            ? new Date(pollLastClickAt).toLocaleTimeString()
+            : '—';
+
+        return `#${pollCount} ${last}`;
+
+    }
+
+    function pollStatusColor() {
+
+        if (!pollEnabled) return C.faint;
+
+        if (Date.now() < pollBackoffUntil || pollNote) return C.red;
+
+        return C.text;
+
+    }
+
+    // renderControls 가 부른다. 홈 색(well)을 같이 맞춘다.
+    function renderPollControls(well) {
+
+        paintSwitch(pollSw, pollEnabled, C.green,
+                    'linear-gradient(180deg, #5fd472 0%, #3aa64d 100%)');
+
+        pollSw.row.style.background = well;
+        pollSw.row.style.border = WELL_BORDER;
+
+        if (pollEnabled) {
+
+            const now = Date.now();
+
+            if (now < pollBackoffUntil) {
+
+                pollSw.state.textContent = '429';
+                pollSw.state.style.color = C.red;
+
+            } else if (isLivePage()) {
+
+                pollSw.state.textContent = '쉼';
+                pollSw.state.style.color = C.muted;
+
+            } else if (pollNextAt !== null) {
+
+                pollSw.state.textContent =
+                    `${Math.max(0, Math.ceil((pollNextAt - now) / 1000))}s`;
+
+            }
+
+        }
+
+        pollIntervalBtn.textContent = `간격 ${pollIntervalSec}초  ·  눌러서 변경`;
+        pollIntervalBtn.style.background = well;
+        pollIntervalBtn.style.border = WELL_BORDER;
+
+    }
+
 
     // =========================
     // Response JSON Hook
@@ -2704,6 +3356,16 @@ text-align: right;
 
         }
 
+        if (e.key === LS_POLL_SEC) {
+
+            const next = normalizePollSec(e.newValue);
+
+            if (next !== pollIntervalSec) applyPollInterval(next, '다른 탭에서 변경');
+
+            return;
+
+        }
+
         if (e.key === LS_LAST_TELEPORT) {
 
             const ms = Number(e.newValue);
@@ -2775,6 +3437,17 @@ text-align: right;
 
         if (sharedTeleportMs !== null) lastTeleport = new Date(sharedTeleportMs);
 
+        pollIntervalSec = readSharedPollSec();
+
+        // 새로고침해도 이 탭의 주기 검색은 이어간다. 사이트가 로드하면서 스스로
+        // 한 번 검색하므로 첫 검색은 한 간격 뒤로 미룬다.
+        if (ssRead(SS_POLL) === '1') {
+
+            setPoll(true, '새로고침 후 이어서', pollIntervalSec * 1000);
+
+        }
+
+        renderControls();
         updateStatus();
 
         log('INIT', `ready (v${version})`);

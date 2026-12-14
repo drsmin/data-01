@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         POE1&2 Alert (WS → XHR → alert)
-// @version      2026-12-15-001
+// @version      2026-12-15-002
 // @description  POE1/POE2 live search alert & auto hideout (+ 일반 검색 화면 주기 검색)
 // @match        https://poe.kakaogames.com/trade2/search/poe2/*/live
 // @match        https://poe.kakaogames.com/trade/search/*/live
@@ -138,8 +138,17 @@
     const POLL_CHOICES_SEC = [15, 20, 30, 45, 60, 90, 120];
     const POLL_DEFAULT_SEC = 30;
 
-    // 간격에 ±15% 흔들림을 준다. 정확히 같은 주기로 두드리는 건 봇처럼 보인다.
-    const POLL_JITTER = 0.15;
+    // 간격은 "평균" 이다. 실제 대기는 매번 0.6~1.5배 사이에서 뽑는다 (가운데로
+    // 몰리는 삼각 분포). 정확히 같은 주기로 두드리는 건 봇처럼 보인다.
+    // 여기에 가끔(10%) 간격의 1~3배를 더 쉬어 자리를 비운 사람처럼 끊는다.
+    const POLL_RAND_MIN = 0.6;
+    const POLL_RAND_MAX = 1.5;
+    const POLL_BREAK_CHANCE = 0.10;
+    const POLL_BREAK_MIN = 1.0;
+    const POLL_BREAK_MAX = 3.0;
+
+    // 뽑은 값이 아무리 짧아도 이보다 자주 검색하지 않는다.
+    const POLL_FLOOR_MS = 10_000;
 
     // 탭이 여러 개여도 검색끼리 이만큼은 떨어뜨린다 (탭 간 공유 시각 기준).
     const POLL_MIN_GAP_MS = 5_000;
@@ -2892,7 +2901,29 @@ text-align: right;
 
     }
 
-    // ms 를 주면 그만큼 뒤, 안 주면 간격(± 흔들림) 뒤에 검색한다.
+    // 평균 base(ms) 로 다음 대기 시간을 뽑는다. 위 POLL_RAND_* / POLL_BREAK_* 참고.
+    function randomPollDelay(base) {
+
+        const tri = (Math.random() + Math.random()) / 2;   // 0~1, 가운데로 몰림
+
+        let delay = base * (POLL_RAND_MIN + (POLL_RAND_MAX - POLL_RAND_MIN) * tri);
+
+        if (Math.random() < POLL_BREAK_CHANCE) {
+
+            const extra = base * (POLL_BREAK_MIN
+                + (POLL_BREAK_MAX - POLL_BREAK_MIN) * Math.random());
+
+            delay += extra;
+
+            log('POLL', `잠깐 쉬어 간다 (+${Math.round(extra / 1000)}s)`);
+
+        }
+
+        return Math.max(POLL_FLOOR_MS, Math.round(delay));
+
+    }
+
+    // ms 를 주면 그만큼 뒤, 안 주면 평균 간격 주변의 무작위 시간 뒤에 검색한다.
     function schedulePoll(ms) {
 
         clearPollTimers();
@@ -2903,10 +2934,7 @@ text-align: right;
 
         if (delay === undefined) {
 
-            const base = pollIntervalSec * 1000;
-            const jitter = base * POLL_JITTER * (Math.random() * 2 - 1);
-
-            delay = Math.round(base + jitter);
+            delay = randomPollDelay(pollIntervalSec * 1000);
 
         }
 
@@ -3072,6 +3100,7 @@ text-align: right;
         }
 
         schedulePoll();
+        renderControls();   // 새로 뽑은 남은 초를 바로 보여준다
 
     }
 
@@ -3238,7 +3267,7 @@ text-align: right;
 
         }
 
-        pollIntervalBtn.textContent = `간격 ${pollIntervalSec}초  ·  눌러서 변경`;
+        pollIntervalBtn.textContent = `간격 약 ${pollIntervalSec}초 (무작위)  ·  변경`;
         pollIntervalBtn.style.background = well;
         pollIntervalBtn.style.border = WELL_BORDER;
 

@@ -1455,7 +1455,7 @@ function section(title) {
     const Q0 = makeTab('Q0', storeQ0, clockQ0, SRC, { path: NORMAL });
     Q0.addSearchButton();
     check('OFF 로 시작', Q0.pollText(), 'OFF');
-    check('간격 표시', Q0.pollIntervalText().startsWith('간격 30초'), true);
+    check('간격 표시', Q0.pollIntervalText().startsWith('간격 약 30초'), true);
     clockQ0.flush();
     check('검색 안 누름', Q0.searchClicks, 0);
 
@@ -1575,11 +1575,11 @@ function section(title) {
 
     section('T62: 간격 버튼은 값을 돌리고 모든 탭에 공유된다');
     Q5.clickPollInterval();
-    check('30 → 45', Q5.pollIntervalText().startsWith('간격 45초'), true);
-    check('다른 탭도 45', Q5o.pollIntervalText().startsWith('간격 45초'), true);
+    check('30 → 45', Q5.pollIntervalText().startsWith('간격 약 45초'), true);
+    check('다른 탭도 45', Q5o.pollIntervalText().startsWith('간격 약 45초'), true);
     check('저장', storeQ5.dump()['poeAutoHideout.pollSec'], '45');
     const Q5n = makeTab('Q5n', storeQ5, clockQ5, SRC, { path: NORMAL });
-    check('새 탭도 45', Q5n.pollIntervalText().startsWith('간격 45초'), true);
+    check('새 탭도 45', Q5n.pollIntervalText().startsWith('간격 약 45초'), true);
 
     section('T63: 검색 버튼이 없으면 경고 한 번만 남기고 계속 기다린다');
     const storeQ6 = makeSharedStore();
@@ -1594,6 +1594,33 @@ function section(title) {
     Q6.addSearchButton();
     clockQ6.flush();
     check('버튼이 생기면 검색', Q6.searchClicks, 1);
+
+    section('T65: 대기 시간은 평균의 0.6~1.5배에서 뽑고, 가끔 더 길게 쉰다');
+    {
+        const storeR = makeSharedStore();
+        const clockR = makeClock();
+        const R = makeTab('R', storeR, clockR, SRC, { path: NORMAL });
+        R.addSearchButton();
+        const realRandom = Math.random;
+        const delays = [];
+        for (const seq of [[0, 0, 0.99], [1 - 1e-9, 1 - 1e-9, 0.99], [0.5, 0.5, 0.05, 1 - 1e-9]]) {
+            let i = 0;
+            Math.random = () => seq[i++ % seq.length];
+            const t0 = Date.now();
+            R.clickPollToggle();            // 켜기 (첫 검색은 2초 고정)
+            clockR.flush();                 // 첫 검색 → 다음 예약은 무작위
+            const left = Number(R.pollText().replace('s', ''));
+            delays.push(left);
+            R.clickPollToggle();            // 끄기
+            storeR.forTab({ fire() {} }).removeItem('poeAutoHideout.pollLast');
+            void t0;
+        }
+        Math.random = realRandom;
+        check('가장 짧게 = 30×0.6 = 18s', delays[0], 18);
+        check('가장 길게 = 30×1.5 = 45s', delays[1], 45);
+        check('쉬어 가기 = 30×1.05 + 30×3 = 122s', delays[2], 122);
+        check('쉬어 가기 로그', R.logs.some(([, m]) => m.includes('잠깐 쉬어 간다')), true);
+    }
 
     section('T64: 주기 검색 중엔 소켓이 없어도 "소켓 없음" 경고를 띄우지 않는다');
     const storeQ7 = makeSharedStore();

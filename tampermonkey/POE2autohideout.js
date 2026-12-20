@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         POE1&2 Alert (WS → XHR → alert)
-// @version      2026-12-20-001
+// @version      2026-12-20-002
 // @description  POE1/POE2 live search alert & auto hideout (+ 일반 검색 화면 주기 검색)
 // @match        https://poe.kakaogames.com/trade2/search/poe2/*/live
 // @match        https://poe.kakaogames.com/trade/search/*/live
@@ -405,6 +405,11 @@
     // 패널 전체를 작은 알약 하나로 줄인 상태. 화면을 너무 가린다는 불편에서 나왔다.
     // 상세 접기(uiCollapsed)와 별개다 — 펼치면 상세는 접어둔 그대로 돌아온다.
     let uiMini = false;
+
+    // 펼친 패널의 마지막 높이. 작게 접으면 알약을 패널 "윗변" 에 붙이는 데 쓴다.
+    // 우하단 기준 좌표라 그냥 숨기면 알약이 패널 아래 끝으로 내려가서, 방금 누른
+    // 자리(위쪽 제목 줄)에서는 사라진 것처럼 보였다.
+    let uiPanelH = 330;
     let uiPos = { right: UI_DEFAULT_POS.right, bottom: UI_DEFAULT_POS.bottom };
 
     function readUiPrefs() {
@@ -420,6 +425,8 @@
             if (typeof o.c === 'boolean') uiCollapsed = o.c;
 
             if (typeof o.m === 'boolean') uiMini = o.m;
+
+            if (Number.isFinite(o.h) && o.h > 0) uiPanelH = o.h;
 
             if (Number.isFinite(o.r) && Number.isFinite(o.b)) {
                 uiPos = { right: o.r, bottom: o.b };
@@ -438,6 +445,7 @@
         lsWrite(LS_UI, JSON.stringify({
             c: uiCollapsed,
             m: uiMini,
+            h: Math.round(uiPanelH),
             r: Math.round(uiPos.right),
             b: Math.round(uiPos.bottom)
         }));
@@ -964,6 +972,9 @@ text-align: right;
 
     function setMini(state) {
 
+        // 숨기기 전에 지금 높이를 재 둔다 (숨기면 0 이 된다).
+        if (state && panel.offsetHeight) uiPanelH = panel.offsetHeight;
+
         uiMini = state;
 
         renderMini();
@@ -1043,10 +1054,10 @@ text-align: right;
 
         const { w, h } = viewport();
 
-        const shown = uiMini ? mini : panel;
-
-        const pw = (shown && shown.offsetWidth) || PANEL_W;
-        const ph = (shown && shown.offsetHeight) || PANEL_H;
+        // 위치는 언제나 "펼친 패널" 기준이다. 작게 접혀 있어도 펼쳤을 때 화면
+        // 안에 들어와야 하고, 알약은 그 패널의 윗변 오른쪽에 붙는다 (applyUiPos).
+        const pw = (panel && panel.offsetWidth) || PANEL_W;
+        const ph = (panel && panel.offsetHeight) || (uiMini ? uiPanelH : PANEL_H);
 
         return {
             right: clamp(pos.right, 0, Math.max(0, w - pw)),
@@ -1062,8 +1073,18 @@ text-align: right;
 
         const at = clampPos(uiPos);
 
+        let bottom = at.bottom;
+
+        if (uiMini) {
+
+            const mh = mini.offsetHeight || 30;
+
+            bottom += Math.max(0, uiPanelH - mh);
+
+        }
+
         overlay.style.right = `${Math.round(at.right)}px`;
-        overlay.style.bottom = `${Math.round(at.bottom)}px`;
+        overlay.style.bottom = `${Math.round(bottom)}px`;
 
     }
 

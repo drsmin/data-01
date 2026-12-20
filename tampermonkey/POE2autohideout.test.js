@@ -1641,6 +1641,7 @@ function section(title) {
         check('처음엔 패널', [M.panel.style.display, mini().style.display], ['block', 'none']);
         M.byClass('poe-mini-btn').onclick({ stopPropagation() {} });
         check('작게 접힘', [M.panel.style.display, mini().style.display], ['none', 'flex']);
+        check('알약은 패널 윗변에 붙는다 (bottom 80 + 330 - 30)', M.pos()[1], '380px');
         check('알약 글자', M.byClass('poe-mini-text').textContent, '이동 OFF');
         M.clickToggle();
         check('이동 ON 이 알약에 보인다', M.byClass('poe-mini-text').textContent, '이동 ON');

@@ -3,8 +3,12 @@
  * 이 코드를 붙여 넣은 구글 시트의 첫 번째 시트에 찜 목록이 쌓여요.
  * 열: 시간 | 물건 | 이름 | 찜ID | 비밀토큰 | 상태
  */
+// 찜 마감 시각 (한국 시간). 이 시각부터는 읽기 전용: 찜·취소 불가, 이름 목록도 보내지 않음
+const CLOSE_AT = new Date('2026-12-29T00:00:00+09:00');
+const isClosed_ = () => new Date() >= CLOSE_AT;
+
 function doGet(e) {
-  const p = e.parameter || {};
+  const p = (e && e.parameter) || {};
   let out;
   try {
     if (p.action === 'list') out = list_();
@@ -32,6 +36,7 @@ function mask_(n) {
 }
 
 function list_() {
+  if (isClosed_()) return { ok: true, items: {}, closed: true };
   const rows = sheet_().getDataRange().getValues().slice(1);
   const items = {};
   rows.forEach(r => {
@@ -42,6 +47,7 @@ function list_() {
 }
 
 function add_(p) {
+  if (isClosed_()) return { ok: false, error: '찜하기가 마감됐어요.' };
   const item = String(p.item || '').slice(0, 40);
   const name = String(p.name || '').replace(/[<>"'&]/g, '').trim().slice(0, 10);
   const token = String(p.token || '').slice(0, 40);
@@ -58,6 +64,7 @@ function add_(p) {
 }
 
 function cancel_(p) {
+  if (isClosed_()) return { ok: false, error: '찜하기가 마감됐어요.' };
   const lock = LockService.getScriptLock(); lock.waitLock(10000);
   try {
     const sh = sheet_();

@@ -154,7 +154,7 @@
   <div class="grid" id="grid"></div>
   <div class="empty" id="empty"><b>🥲</b>그런 물건은 없어요…</div>
 
-  <footer><b>Merry Christmas~ ⭐</b><br>가격은 모두 1개 가격이에요 · 마음에 들면 💖찜해 두세요!<br>사고 싶은 물건이 있으면 판매대로 와 주세요 💖</footer>
+  <footer><b>Merry Christmas~ ⭐</b><br>가격은 모두 1개 가격이에요 · <span id="wishNote">마음에 들면 💖찜해 두세요! (12월 28일까지)</span><br>사고 싶은 물건이 있으면 판매대로 와 주세요 💖</footer>
 </div>
 
 <div class="modal" id="qrModal">
@@ -193,6 +193,10 @@
    ========================================================= */
 // 찜 저장용 구글 Apps Script 주소 (비어 있으면 찜 기능이 꺼져요)
 const WISH_URL = "https://script.google.com/macros/s/AKfycbxbS6EuV7MoUa4d-axVaWYfDJ2x7QHuHOQobw248Wgve_WfIL-jgeIamNUK2k9E1Bw/exec";
+
+// 찜 마감: 12월 29일 0시(한국 시간)부터 찜하기·취소가 꺼지고 읽기 전용이 돼요
+const WISH_CLOSE = new Date("2026-12-29T00:00:00+09:00");
+const wishOpen = () => Date.now() < WISH_CLOSE.getTime();
 
 const SHOP = {
   name: "지우네 가게 🎁",
@@ -315,11 +319,15 @@ async function call(params){
   return r.json();
 }
 async function loadWish(){
-  if (!WISH_URL) return;
+  if (!WISH_URL || !wishOpen()) { WISH = {}; render(); return; }
   try { const d = await call({action:'list'}); if (d.ok) { WISH = d.items; render(); if (CUR) drawWish(); } } catch(e){}
 }
 function drawWish(){
   if (!WISH_URL) { $('wish').style.display = 'none'; return; }
+  if (!wishOpen()) {
+    $('wish').innerHTML = '<h3>💖 찜하기 마감</h3><div class="wmsg">알뜰시장이 끝나서 찜하기를 닫았어요. 와 줘서 고마워요!</div>';
+    return;
+  }
   const list = WISH[CUR.name] || [];
   $('wWho').innerHTML = list.length
     ? list.map(w => MINE[w.id]
@@ -329,6 +337,7 @@ function drawWish(){
   $('wBtn').disabled = !!CUR.soldout;
 }
 $('wBtn').onclick = async () => {
+  if (!wishOpen()) { drawWish(); return; }
   const name = $('wName').value.trim();
   if (!name) { $('wMsg').textContent = '이름을 먼저 적어 주세요!'; $('wName').focus(); return; }
   $('wBtn').disabled = true; $('wMsg').textContent = '찜하는 중…';
@@ -352,6 +361,7 @@ $('wWho').onclick = async e => {
     if (d.ok) { delete MINE[id]; store.set(MINE); $('wMsg').textContent = '찜을 취소했어요.'; await loadWish(); }
   } catch(e){}
 };
+if (!wishOpen()) $('wishNote').textContent = '찜하기는 마감됐어요';
 loadWish(); setInterval(loadWish, 30000);
 
 // 눈 내리기

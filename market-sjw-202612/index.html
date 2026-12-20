@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>알뜰시장 메뉴판</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/jua/index.css">
+<style>
+  :root{
+    --pink:#ff5fa2; --yellow:#ffd23f; --mint:#3ddbb0; --sky:#5ab8ff; --purple:#9b6bff;
+    --ink:#2b2140; --paper:#fffdf6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:'Jua',system-ui,sans-serif; color:var(--ink); min-height:100vh;
+    background:
+      radial-gradient(1.5px 1.5px at 12% 18%, #fff 50%, transparent 51%),
+      radial-gradient(2px 2px at 78% 9%, #fff 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 40% 42%, #fff 50%, transparent 51%),
+      radial-gradient(2px 2px at 88% 60%, #fff 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 22% 75%, #fff 50%, transparent 51%),
+      radial-gradient(2px 2px at 60% 88%, #fff 50%, transparent 51%),
+      linear-gradient(180deg,#1b1f5e 0%,#2a2a7a 55%,#3b2f86 100%);
+    background-attachment:fixed;
+  }
+  .snow{position:fixed;inset:0;pointer-events:none;z-index:1;overflow:hidden}
+  .snow i{position:absolute;top:-10px;color:#fff;opacity:.8;animation:fall linear infinite}
+  @keyframes fall{to{transform:translateY(110vh) rotate(360deg)}}
+  .wrap{position:relative;z-index:2}
+  .wrap{max-width:560px;margin:0 auto;padding:20px 16px 60px}
+
+  /* 헤더 */
+  header{text-align:center;padding:14px 0 18px;position:relative}
+  .badge{display:inline-block;background:var(--pink);color:#fff;border:2px solid #fff;font-size:13px;padding:5px 12px;border-radius:99px;letter-spacing:.5px}
+  h1{font-size:54px;line-height:1.1;margin:12px 0 2px;color:#1a1a1a;letter-spacing:2px;
+     -webkit-text-stroke:2px #1a1a1a;paint-order:stroke fill;
+     text-shadow:0 0 0 #ff8cc6,4px 0 #ff8cc6,-4px 0 #ff8cc6,0 4px #ff8cc6,0 -4px #ff8cc6,
+                 3px 3px #ff8cc6,-3px 3px #ff8cc6,3px -3px #ff8cc6,-3px -3px #ff8cc6,6px 6px 0 #fff}
+  .shop{font-size:22px;color:#fff;margin-top:6px}
+  .sub{font-size:16px;color:#ffe9a8}
+  .haggle{display:inline-block;margin-top:12px;background:#fff;color:#e8173a;border:3px dashed #e8173a;
+          font-size:19px;padding:6px 14px;border-radius:14px;transform:rotate(-3deg);animation:wiggle 1.6s ease-in-out infinite}
+  @keyframes wiggle{50%{transform:rotate(3deg) scale(1.05)}}
+  .deco{position:absolute;font-size:30px;animation:float 3s ease-in-out infinite}
+  .deco.l{left:4px;top:22px}.deco.r{right:4px;top:46px;animation-delay:1.2s}
+  @keyframes float{50%{transform:translateY(-8px) rotate(8deg)}}
+
+  /* 검색 */
+  .search{position:sticky;top:10px;z-index:5;margin:6px 0 12px}
+  .search input{
+    width:100%;font-family:inherit;font-size:18px;padding:14px 18px 14px 50px;
+    border:3px solid var(--ink);border-radius:20px;background:#fff;
+    box-shadow:4px 4px 0 var(--ink);outline:none;
+  }
+  .search input:focus{box-shadow:4px 4px 0 var(--pink);border-color:var(--pink)}
+  .search span{position:absolute;left:18px;top:50%;transform:translateY(-50%);font-size:22px}
+
+  /* 카테고리 */
+  .chips{display:flex;gap:8px;overflow-x:auto;padding:4px 2px 12px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{flex:0 0 auto;font-family:inherit;font-size:15px;padding:8px 14px;border-radius:99px;
+        border:2.5px solid var(--ink);background:#fff;color:var(--ink);cursor:pointer;transition:.15s}
+  .chip.on{background:var(--yellow);box-shadow:3px 3px 0 var(--ink);transform:translateY(-2px)}
+
+  .count{font-size:14px;color:#fff;opacity:.8;margin:2px 4px 10px}
+
+  /* 카드 */
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .card{background:var(--paper);border:3px solid var(--ink);border-radius:22px;overflow:hidden;
+        box-shadow:5px 5px 0 var(--ink);cursor:pointer;position:relative;
+        transition:transform .15s;animation:pop .35s both}
+  .card:nth-child(4n+1){--c:var(--pink)}.card:nth-child(4n+2){--c:var(--sky)}
+  .card:nth-child(4n+3){--c:var(--mint)}.card:nth-child(4n+4){--c:var(--purple)}
+  .card:active{transform:scale(.96)}
+  @keyframes pop{from{opacity:0;transform:scale(.85)}}
+  .thumb{aspect-ratio:1;background:color-mix(in srgb,var(--c) 22%,#fff);display:grid;place-items:center;
+         font-size:64px;border-bottom:3px solid var(--ink);overflow:hidden}
+  .thumb img{width:100%;height:100%;object-fit:cover}
+  .info{padding:10px 12px 12px}
+  .name{font-size:17px;line-height:1.25;margin-bottom:6px;word-break:keep-all}
+  .price{display:inline-block;background:var(--c);color:#fff;font-size:16px;padding:3px 10px;border-radius:10px;
+         text-shadow:1px 1px 0 rgba(0,0,0,.2)}
+  .tag{position:absolute;top:10px;left:10px;background:var(--yellow);border:2px solid var(--ink);
+       font-size:12px;padding:3px 8px;border-radius:8px;transform:rotate(-6deg)}
+  .card.sold .thumb{filter:grayscale(1);opacity:.55}
+  .card.sold .price{background:#aaa}
+  .stamp{position:absolute;top:32%;left:50%;transform:translate(-50%,-50%) rotate(-14deg);
+         border:4px solid #ff3b5c;color:#ff3b5c;background:rgba(255,255,255,.85);
+         font-size:24px;padding:4px 14px;border-radius:12px;white-space:nowrap}
+
+  .empty{text-align:center;padding:40px 0;font-size:18px;color:#fff;display:none}
+  .empty b{font-size:46px;display:block;margin-bottom:8px}
+
+  /* 상세 */
+  .modal{position:fixed;inset:0;background:rgba(43,33,64,.55);display:none;align-items:flex-end;justify-content:center;z-index:20}
+  .modal.open{display:flex}
+  .sheet{background:var(--paper);width:100%;max-width:560px;border-radius:28px 28px 0 0;border:3px solid var(--ink);border-bottom:0;
+         padding:18px 18px 30px;animation:up .25s ease-out;max-height:92vh;overflow:auto}
+  @keyframes up{from{transform:translateY(100%)}}
+  .sheet .big{aspect-ratio:1;border-radius:20px;border:3px solid var(--ink);display:grid;place-items:center;font-size:120px;overflow:hidden;background:#fff1f8}
+  .sheet .big img{width:100%;height:100%;object-fit:cover}
+  .sheet h2{font-size:26px;margin:14px 0 6px}
+  .sheet p{font-size:17px;line-height:1.5;opacity:.85;margin-top:10px}
+  .close{display:block;width:100%;margin-top:18px;font-family:inherit;font-size:18px;padding:12px;border-radius:16px;
+         border:3px solid var(--ink);background:var(--yellow);box-shadow:3px 3px 0 var(--ink);color:var(--ink)}
+
+  /* 찜 */
+  .heart{position:absolute;top:10px;right:10px;background:#fff;border:2px solid var(--ink);border-radius:99px;
+         font-size:13px;padding:2px 8px;display:none}
+  .heart.on{display:block}
+  .wish{margin-top:16px;background:#fff0f7;border:3px dashed var(--pink);border-radius:18px;padding:14px}
+  .wish h3{font-size:19px;margin-bottom:8px}
+  .wish .row{display:flex;gap:8px}
+  .wish input{flex:1;min-width:0;font-family:inherit;font-size:17px;padding:10px 12px;border:2.5px solid var(--ink);border-radius:12px}
+  .wish button{font-family:inherit;font-size:17px;padding:10px 14px;border:2.5px solid var(--ink);border-radius:12px;
+               background:var(--pink);color:#fff;box-shadow:2px 2px 0 var(--ink);white-space:nowrap}
+  .wish button:disabled{opacity:.5}
+  .who{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;font-size:15px}
+  .who span{background:#fff;border:2px solid var(--ink);border-radius:99px;padding:3px 10px}
+  .who span.me{background:var(--yellow)}
+  .who button.x{font-family:inherit;font-size:13px;border:0;background:none;color:#e8173a;padding:0 0 0 4px;box-shadow:none}
+  .wmsg{font-size:14px;margin-top:8px;opacity:.75}
+  .sharebtn{margin-top:12px;font-family:inherit;font-size:17px;padding:8px 16px;border-radius:99px;
+            border:3px solid var(--ink);background:#fff;color:var(--ink);box-shadow:3px 3px 0 var(--ink);cursor:pointer}
+  .qrbox{text-align:center}
+  .qrbox img{width:min(78vw,300px);border:3px solid var(--ink);border-radius:20px;background:#fff;padding:8px}
+  .qrbox .url{font-size:13px;word-break:break-all;opacity:.7;margin:10px 0}
+  .qrbox .btns{display:flex;gap:8px}
+  .qrbox .btns button{flex:1;font-family:inherit;font-size:17px;padding:12px;border-radius:14px;border:3px solid var(--ink);
+                      box-shadow:3px 3px 0 var(--ink);color:var(--ink);background:var(--mint)}
+  footer{text-align:center;margin-top:34px;font-size:16px;color:#fff;line-height:1.7}
+  footer b{font-size:24px;color:#ffd23f}
+</style>
+</head>
+<body>
+<div class="snow" id="snow"></div>
+<div class="wrap">
+  <header>
+    <span class="deco l">🎄</span><span class="deco r">⭐</span>
+    <span class="badge">6학년 알뜰시장 · 2026.12</span>
+    <h1>메뉴판</h1>
+    <div class="shop" id="shopName"></div>
+    <div class="sub" id="shopSub"></div>
+    <div class="haggle">※ 흥정 쌉가능 🤝</div><br>
+    <button class="sharebtn" id="shareOpen">📱 QR로 공유하기</button>
+  </header>
+
+  <div class="search">
+    <span>🔍</span>
+    <input id="q" type="search" placeholder="뭐 찾아? 이름으로 검색!" autocomplete="off">
+  </div>
+  <div class="chips" id="chips"></div>
+  <div class="count" id="count"></div>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty"><b>🥲</b>그런 물건은 없어요…</div>
+
+  <footer><b>Merry Christmas~ ⭐</b><br>가격은 모두 1개 가격이에요 · 마음에 들면 💖찜해 두세요!<br>사고 싶은 물건이 있으면 판매대로 와 주세요 💖</footer>
+</div>
+
+<div class="modal" id="qrModal">
+  <div class="sheet qrbox">
+    <h2>📱 친구한테 보여 주기</h2>
+    <p style="margin:4px 0 14px">휴대폰 카메라로 찍으면 메뉴판이 열려요!</p>
+    <img src="qr.png" alt="메뉴판 QR 코드">
+    <div class="url" id="qrUrl"></div>
+    <div class="btns"><button id="qrCopy">🔗 링크 복사</button><button id="qrShare">💌 보내기</button></div>
+    <button class="close" id="qrClose">닫기</button>
+  </div>
+</div>
+
+<div class="modal" id="modal">
+  <div class="sheet">
+    <div class="big" id="mImg"></div>
+    <h2 id="mName"></h2>
+    <span class="price" id="mPrice" style="background:var(--pink);font-size:20px"></span>
+    <p id="mDesc"></p>
+    <div class="wish" id="wish">
+      <h3>💖 찜하기</h3>
+      <div class="row"><input id="wName" maxlength="10" placeholder="이름을 적어 주세요"><button id="wBtn">찜!</button></div>
+      <div class="who" id="wWho"></div>
+      <div class="wmsg" id="wMsg">찜한 사람 이름은 가운데 글자를 가려서 보여 줘요.</div>
+    </div>
+    <button class="close" id="mClose">닫기</button>
+  </div>
+</div>
+
+<script>
+/* =========================================================
+   ✏️ 여기만 고치면 돼요!
+   - photo: images 폴더에 넣은 사진 파일 이름 (없으면 emoji가 대신 보여요)
+   - soldout: 다 팔리면 true 로 바꾸기
+   - tag: "인기", "새것" 같은 작은 스티커 (없으면 지우기)
+   ========================================================= */
+// 찜 저장용 구글 Apps Script 주소 (비어 있으면 찜 기능이 꺼져요)
+const WISH_URL = "https://script.google.com/macros/s/AKfycbxbS6EuV7MoUa4d-axVaWYfDJ2x7QHuHOQobw248Wgve_WfIL-jgeIamNUK2k9E1Bw/exec";
+
+const SHOP = {
+  name: "지우네 가게 🎁",
+  sub: "싸다! 귀엽다! 빨리 와!"
+};
+
+const ITEMS = [
+  { name:"낚시랑 두더지",       price:1300, category:"장난감", emoji:"🎣", photo:"01-fishing-mole.jpg", desc:"낚시 놀이랑 두더지 잡기를 둘 다 할 수 있어요!" },
+  { name:"쁘니쁘니",            price:1000, category:"장난감", emoji:"🐷", photo:"02-ppuni.jpg", desc:"말랑말랑 꾹꾹 눌러 보세요!" },
+  { name:"라부부",              price:900,  category:"인형",   emoji:"🐰", photo:"03-labubu.jpg", desc:"검정·노랑·회색 중에 골라 가세요!", tag:"짭" },
+  { name:"비눗방울 돌고래",     price:1800, category:"장난감", emoji:"🐬", photo:"04-bubble-dolphin.jpg", desc:"방아쇠를 당기면 LED 불빛이랑 비누방울이 슝슝! (미개봉)" },
+  { name:"마이멜로디 블록",     price:200,  category:"장난감", emoji:"🧱", photo:"05-melody-block.jpg", desc:"219조각으로 마이멜로디를 직접 만들어요!" },
+  { name:"실리콘 고리인형",     price:200,  category:"인형",   emoji:"🪝", photo:"06-silicone-keyring.jpg", desc:"커비, 인사이드 아웃 친구들… 마음에 드는 걸로 골라 가세요!" },
+  { name:"라푼젤 머리띠",       price:900,  category:"꾸미기", emoji:"👸", photo:"07-rapunzel-band.jpg", desc:"땋은 금발 머리랑 꽃 장식! 쓰면 바로 라푼젤 변신 (원래 5,000원!)" },
+  { name:"박하사탕 (6개입)",    price:300,  category:"간식",   emoji:"🍬", photo:"08-candy.jpg", desc:"알록달록 사탕 6개가 한 봉지에! 봉지마다 섞인 맛이 달라요" },
+  { name:"반짝반짝 머리띠",     price:500,  category:"꾸미기", emoji:"✨", photo:"09-light-band.jpg", desc:"리본에 불이 들어와요! 별무늬가 반짝반짝 ⭐" },
+  { name:"반짝반짝 요술봉",     price:500,  category:"장난감", emoji:"🪄", photo:"10-light-wand.jpg", desc:"파란 별, 빨간 별, 하트 중에 골라요! 흔들면 띠용띠용 ✨" },
+  { name:"키캡",                price:1000, category:"장난감", emoji:"⌨️", photo:"11-keycap.jpg", desc:"꾹꾹 누르는 키캡! 키티 접시, 투명 9칸, 포차코 고리 중에 골라요" },
+  { name:"라부부 케이스",       price:800,  category:"가방·케이스", emoji:"🫙", photo:"12-labubu-case.jpg", desc:"라부부를 쏙 넣어 다니는 투명 케이스 (새것, 포장 그대로)" },
+  { name:"그립톡",              price:200,  category:"꾸미기", emoji:"📲", photo:"13-griptok.jpg", desc:"짱구, 파워퍼프걸 그립톡! 원래 3,000원짜리를 200원에 (새것, 포장 그대로)", tag:"초특가" },
+  { name:"크록스백",            price:700,  category:"가방·케이스", emoji:"👜", photo:"14-crocs-bag.jpg", desc:"빨강·보라·초록 중에 골라요! 구멍에 지비츠 꽂아서 꾸미기 가능" },
+  { name:"비즈발",              price:1000, category:"꾸미기", emoji:"📿", photo:"15-beads.jpg", desc:"옷핀 비즈발 만들기 세트! 도안 14종 들어 있어요. 원래 5,000원 (새것, 노랑·민트 중에 골라요)", tag:"초특가" },
+  { name:"걸이인형 (털)",       price:1100, category:"인형",   emoji:"🧶", photo:"16-plush-keyring.jpg", desc:"복슬복슬 털 인형 고리! 고양이, 거북이, 까만 털뭉치, 강아지 중에 골라요" },
+  { name:"곱창끈",              price:300,  category:"꾸미기", emoji:"🎀", photo:"17-scrunchie.jpg", desc:"검정 바탕에 하얀 레이스! 묶기만 해도 분위기 업 🖤🤍" },
+  { name:"빔카메라",            price:1300, category:"장난감", emoji:"📷", photo:"18-beam-camera.jpg", desc:"버튼을 누르면 벽에 그림이 비치는 카메라 고리! 폼폼푸린, 키티, 공룡 중에 골라요" },
+  { name:"산리오 볼펜",         price:400,  category:"문구",   emoji:"🖊️", photo:"19-sanrio-pen.jpg", desc:"시나모롤, 마이멜로디 인형이 달랑달랑 달린 볼펜!" },
+  { name:"텔레토비",            price:500,  category:"인형",   emoji:"📺", photo:"20-teletubbies.jpg", desc:"노란 텔레토비 랄라! 배에 반짝이 화면도 있어요" },
+  { name:"팽이 (스피너)",       price:1800, category:"장난감", emoji:"🌀", photo:"21-spinner.jpg", desc:"손가락으로 돌리는 메탈 스피너! 무지개, 금색, 별 방패 중에 골라요 (케이스 포함)" },
+  { name:"더피 인형",           price:1400, category:"인형",   emoji:"🐯", photo:"22-derpy.jpg", desc:"파란 호랑이 더피! 고리가 달려 있어서 가방에 걸 수 있어요", tag:"인기" },
+  { name:"강아지 파우치",       price:800,  category:"가방·케이스", emoji:"🐶", photo:"23-puppy-pouch.jpg", desc:"뽀글뽀글 하얀 강아지 얼굴 동전지갑! 볼체인 달려 있어요" },
+  { name:"마이멜로디 필통",     price:1900, category:"문구",   emoji:"✏️", photo:"24-melody-pencilcase.jpg", desc:"폭신폭신 마이멜로디 얼굴 필통! 원래 5,000원 (새것, 포장 그대로)", tag:"초특가" },
+  { name:"당근칼",              price:1200, category:"장난감", emoji:"🥕", photo:"25-carrot-fidget.jpg", desc:"딸깍딸깍 접었다 폈다 하는 플라스틱 손장난감! 주황×흰색" },
+  { name:"키링",                price:500,  category:"꾸미기", emoji:"🔑", photo:"26-charm-pin.jpg", desc:"참이 주렁주렁 달린 옷핀 키링! 가방이나 옷에 꽂아요 (1개당 500원)" },
+];
+/* ========================================================= */
+
+const $ = id => document.getElementById(id);
+$('shopName').textContent = SHOP.name;
+$('shopSub').textContent = SHOP.sub;
+document.title = SHOP.name + " 메뉴판";
+
+const won = n => n.toLocaleString('ko-KR') + "원";
+const pic = (it) => it.photo ? `<img src="images/${it.photo}" alt="${it.name}" loading="lazy">` : it.emoji || "🎁";
+
+const cats = ["전체", ...new Set(ITEMS.map(i => i.category).filter(Boolean))];
+let cat = "전체";
+$('chips').innerHTML = cats.map(c => `<button class="chip${c==="전체"?" on":""}" data-c="${c}">${c}</button>`).join("");
+$('chips').onclick = e => {
+  const b = e.target.closest('.chip'); if(!b) return;
+  cat = b.dataset.c;
+  document.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b));
+  render();
+};
+
+// 초성 검색 지원 (ㅍㅌ → 필통)
+const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+const cho = s => [...s].map(ch => { const c = ch.charCodeAt(0) - 0xAC00; return c >= 0 && c < 11172 ? CHO[Math.floor(c/588)] : ch; }).join("");
+const norm = s => s.toLowerCase().replace(/\s/g, "");
+
+function render(){
+  const q = norm($('q').value);
+  const list = ITEMS.filter(it => {
+    if (cat !== "전체" && it.category !== cat) return false;
+    if (!q) return true;
+    const hay = norm(it.name + (it.desc||"") + (it.category||""));
+    return hay.includes(q) || cho(hay).includes(q);
+  });
+  $('grid').innerHTML = list.map(it => `
+    <div class="card${it.soldout?" sold":""}" data-i="${ITEMS.indexOf(it)}">
+      ${it.tag && !it.soldout ? `<span class="tag">${it.tag}</span>` : ""}
+      <span class="heart${(WISH[it.name]||[]).length?" on":""}">💖 ${(WISH[it.name]||[]).length}</span>
+      <div class="thumb">${pic(it)}</div>
+      ${it.soldout ? `<div class="stamp">다 팔렸어요!</div>` : ""}
+      <div class="info"><div class="name">${it.name}</div><span class="price">${won(it.price)}</span></div>
+    </div>`).join("");
+  const left = list.filter(i => !i.soldout).length;
+  $('count').textContent = `물건 ${list.length}개 · 남은 것 ${left}개`;
+  $('empty').style.display = list.length ? "none" : "block";
+}
+$('q').oninput = render;
+
+$('grid').onclick = e => {
+  const c = e.target.closest('.card'); if(!c) return;
+  const it = ITEMS[c.dataset.i];
+  $('mImg').innerHTML = pic(it);
+  $('mName').textContent = it.name + (it.soldout ? " (품절)" : "");
+  $('mPrice').textContent = won(it.price);
+  $('mDesc').textContent = it.desc || "";
+  CUR = it; drawWish();
+  $('modal').classList.add('open');
+};
+$('mClose').onclick = () => $('modal').classList.remove('open');
+$('modal').onclick = e => { if (e.target.id === 'modal') $('modal').classList.remove('open'); };
+
+// ===== QR 공유 =====
+const SITE_URL = "https://drsmin.github.io/data-01/market-sjw-202612/";
+$('qrUrl').textContent = SITE_URL;
+$('shareOpen').onclick = () => $('qrModal').classList.add('open');
+$('qrClose').onclick = () => $('qrModal').classList.remove('open');
+$('qrModal').onclick = e => { if (e.target.id === 'qrModal') $('qrModal').classList.remove('open'); };
+$('qrCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(SITE_URL); $('qrCopy').textContent = '✅ 복사됐어요!'; }
+  catch(e){ prompt('아래 주소를 복사하세요', SITE_URL); }
+  setTimeout(() => $('qrCopy').textContent = '🔗 링크 복사', 2000);
+};
+if (!navigator.share) $('qrShare').style.display = 'none';
+$('qrShare').onclick = () => navigator.share({ title: SHOP.name + ' 메뉴판', text: '지우네 가게 구경 와~ 🎄', url: SITE_URL }).catch(()=>{});
+
+// ===== 찜 =====
+let WISH = {}, CUR = null;
+const store = {
+  get(){ try { return JSON.parse(localStorage.getItem('jiwoo-wish') || '{}'); } catch(e){ return {}; } },
+  set(v){ try { localStorage.setItem('jiwoo-wish', JSON.stringify(v)); } catch(e){} }
+};
+let MINE = store.get();   // { 찜id: 비밀토큰 }
+try { $('wName').value = localStorage.getItem('jiwoo-name') || ''; } catch(e){}
+
+async function call(params){
+  const r = await fetch(WISH_URL + '?' + new URLSearchParams(params));
+  return r.json();
+}
+async function loadWish(){
+  if (!WISH_URL) return;
+  try { const d = await call({action:'list'}); if (d.ok) { WISH = d.items; render(); if (CUR) drawWish(); } } catch(e){}
+}
+function drawWish(){
+  if (!WISH_URL) { $('wish').style.display = 'none'; return; }
+  const list = WISH[CUR.name] || [];
+  $('wWho').innerHTML = list.length
+    ? list.map(w => MINE[w.id]
+        ? `<span class="me">${w.name} (나)<button class="x" data-id="${w.id}">취소</button></span>`
+        : `<span>${w.name}</span>`).join('')
+    : '<span>아직 아무도 안 찜했어요. 첫 번째로 찜해 봐!</span>';
+  $('wBtn').disabled = !!CUR.soldout;
+}
+$('wBtn').onclick = async () => {
+  const name = $('wName').value.trim();
+  if (!name) { $('wMsg').textContent = '이름을 먼저 적어 주세요!'; $('wName').focus(); return; }
+  $('wBtn').disabled = true; $('wMsg').textContent = '찜하는 중…';
+  try {
+    const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const d = await call({action:'add', item:CUR.name, name, token});
+    if (d.ok) {
+      MINE[d.id] = token; store.set(MINE);
+      try { localStorage.setItem('jiwoo-name', name); } catch(e){}
+      $('wMsg').textContent = '찜 완료! 💖 판매대에 오면 이름을 말해 주세요.';
+      await loadWish();
+    } else $('wMsg').textContent = d.error || '찜하지 못했어요.';
+  } catch(e){ $('wMsg').textContent = '인터넷이 불안정해요. 다시 해 주세요.'; }
+  $('wBtn').disabled = !!CUR.soldout;
+};
+$('wWho').onclick = async e => {
+  const b = e.target.closest('.x'); if (!b) return;
+  const id = b.dataset.id;
+  try {
+    const d = await call({action:'cancel', id, token:MINE[id]});
+    if (d.ok) { delete MINE[id]; store.set(MINE); $('wMsg').textContent = '찜을 취소했어요.'; await loadWish(); }
+  } catch(e){}
+};
+loadWish(); setInterval(loadWish, 30000);
+
+// 눈 내리기
+const snow = $('snow');
+for (let i = 0; i < 26; i++) {
+  const f = document.createElement('i');
+  f.textContent = i % 3 ? '•' : '❄';
+  f.style.left = Math.random()*100 + 'vw';
+  f.style.fontSize = (8 + Math.random()*12) + 'px';
+  f.style.animationDuration = (7 + Math.random()*9) + 's';
+  f.style.animationDelay = (-Math.random()*14) + 's';
+  snow.appendChild(f);
+}
+
+render();
+</script>
+</body>
+</html>

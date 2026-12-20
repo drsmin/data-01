@@ -289,6 +289,7 @@ function makeTab(name, store, clock, src = SRC, opts = {}) {
 
     // 생성 순서가 아니라 클래스명으로 찾는다. 오버레이에 노드가 늘어도 안 깨진다.
     const byClass = (c) => created.find((e) => e.className === c);
+    tab.byClass = byClass;
 
     // 개발자 도구를 열어 창이 좁아진 상황.
     tab.resizeTo = (w, h) => {
@@ -1630,6 +1631,33 @@ function section(title) {
     check('주기 검색 전엔 경고', Q7.detailText().includes('소켓 없음'), true);
     Q7.clickPollToggle();
     check('주기 검색 중엔 경고 없음', Q7.detailText().includes('소켓 없음'), false);
+
+    section('T66: 작게 접기 — 패널 대신 알약만 보이고, 누르면 펼친다. 상태는 저장된다');
+    {
+        const storeM = makeSharedStore();
+        const clockM = makeClock();
+        const M = makeTab('M', storeM, clockM, SRC, { path: '/trade2/search/poe2/Standard/x' });
+        const mini = () => M.byClass('poe-mini');
+        check('처음엔 패널', [M.panel.style.display, mini().style.display], ['block', 'none']);
+        M.byClass('poe-mini-btn').onclick({ stopPropagation() {} });
+        check('작게 접힘', [M.panel.style.display, mini().style.display], ['none', 'flex']);
+        check('알약 글자', M.byClass('poe-mini-text').textContent, '이동 OFF');
+        M.clickToggle();
+        check('이동 ON 이 알약에 보인다', M.byClass('poe-mini-text').textContent, '이동 ON');
+        M.clickPollToggle();
+        check('주기 검색 남은 초도 보인다',
+              /^이동 ON · 검색 \d+s$/.test(M.byClass('poe-mini-text').textContent), true);
+        check('저장', JSON.parse(storeM.dump()['poeAutoHideout.ui']).m, true);
+        const M2 = makeTab('M2', storeM, clockM);
+        check('새 탭도 작게 시작', M2.byClass('poe-mini').style.display, 'flex');
+        mini().onclick();
+        check('펼침', [M.panel.style.display, mini().style.display], ['block', 'none']);
+        check('펼침 저장', JSON.parse(storeM.dump()['poeAutoHideout.ui']).m, false);
+        M.dragBy(-50, -50);
+        mini().onclick();
+        check('끌기 직후 클릭은 삼킨다 (펼친 상태 유지)', M.panel.style.display, 'block');
+        M.clickPollToggle();
+    }
 
     section('A 탭 로그 전문 (형식 눈으로 확인용)');
     for (const [lvl, m] of A.logs) console.log(`  [${lvl}] ${m}`);

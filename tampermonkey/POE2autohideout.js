@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         POE1&2 Alert (WS → XHR → alert)
-// @version      2026-12-15-002
+// @version      2026-12-20-001
 // @description  POE1/POE2 live search alert & auto hideout (+ 일반 검색 화면 주기 검색)
 // @match        https://poe.kakaogames.com/trade2/search/poe2/*/live
 // @match        https://poe.kakaogames.com/trade/search/*/live
@@ -395,12 +395,16 @@
         + ' 0 0 18px rgba(240, 160, 32, 0.20)';
 
     // 상세 접힘 여부와 위치. 탭을 새로 열어도 같은 자리에 있어야 하므로 저장한다.
-    const LS_UI = 'poeAutoHideout.ui';   // {c:상세 접힘, r:right px, b:bottom px}
+    const LS_UI = 'poeAutoHideout.ui';   // {c:상세 접힘, m:작게 접힘, r:right px, b:bottom px}
 
     const UI_DEFAULT_POS = { right: 20, bottom: 80 };
 
     // 상세는 기본 접힘. 버튼 3개는 항상 보인다 — 접히는 건 아래 표뿐이다.
     let uiCollapsed = true;
+
+    // 패널 전체를 작은 알약 하나로 줄인 상태. 화면을 너무 가린다는 불편에서 나왔다.
+    // 상세 접기(uiCollapsed)와 별개다 — 펼치면 상세는 접어둔 그대로 돌아온다.
+    let uiMini = false;
     let uiPos = { right: UI_DEFAULT_POS.right, bottom: UI_DEFAULT_POS.bottom };
 
     function readUiPrefs() {
@@ -414,6 +418,8 @@
             const o = JSON.parse(raw);
 
             if (typeof o.c === 'boolean') uiCollapsed = o.c;
+
+            if (typeof o.m === 'boolean') uiMini = o.m;
 
             if (Number.isFinite(o.r) && Number.isFinite(o.b)) {
                 uiPos = { right: o.r, bottom: o.b };
@@ -431,6 +437,7 @@
 
         lsWrite(LS_UI, JSON.stringify({
             c: uiCollapsed,
+            m: uiMini,
             r: Math.round(uiPos.right),
             b: Math.round(uiPos.bottom)
         }));
@@ -485,12 +492,92 @@ transition: box-shadow .25s ease, border-color .25s ease;
     caption.textContent = '자동 은신처 이동';
 
     caption.style.cssText = `
-margin: 0 0 7px;
 color: ${C.muted};
 font-size: 9.5px;
 font-weight: 600;
 letter-spacing: 0.6px;
 `;
+
+    // 제목 줄 오른쪽의 "작게" 버튼. 원격 화면에서도 조준되도록 너무 작게 두지 않는다.
+    const miniBtn = document.createElement('button');
+
+    miniBtn.className = 'poe-mini-btn';
+
+    miniBtn.textContent = '작게 ▾';
+
+    miniBtn.title = '오버레이를 작게 접기';
+
+    miniBtn.style.cssText = `
+flex: none;
+padding: 3px 9px;
+font-family: inherit;
+font-size: 10px;
+font-weight: 700;
+color: ${C.muted};
+background: transparent;
+border: ${'1px solid rgba(255, 255, 255, 0.14)'};
+border-radius: 6px;
+cursor: pointer;
+`;
+
+    const header = document.createElement('div');
+
+    header.className = 'poe-header';
+
+    header.style.cssText = `
+display: flex;
+align-items: center;
+justify-content: space-between;
+gap: 8px;
+margin: 0 0 7px;
+`;
+
+    header.appendChild(caption);
+    header.appendChild(miniBtn);
+
+    // 작게 접혔을 때 보이는 알약. 상태만 한 줄로 보여주고, 누르면 다시 펼친다.
+    // 색 점: 호박 = 지금 여기서 이동함, 초록 = 주기 검색만 도는 중, 회색 = 쉬는 중.
+    const mini = document.createElement('div');
+
+    mini.className = 'poe-mini';
+
+    mini.title = '눌러서 펼치기';
+
+    mini.style.cssText = `
+display: none;
+align-items: center;
+gap: 7px;
+box-sizing: border-box;
+padding: 7px 12px;
+background: ${CARD_BG};
+border: ${CARD_BORDER};
+border-radius: 999px;
+box-shadow: ${CARD_SHADOW};
+font-size: 11px;
+font-weight: 700;
+white-space: nowrap;
+cursor: pointer;
+`;
+
+    const miniDot = document.createElement('div');
+
+    miniDot.className = 'poe-mini-dot';
+
+    miniDot.style.cssText = `
+width: 9px;
+height: 9px;
+border-radius: 50%;
+flex: none;
+`;
+
+    const miniText = document.createElement('div');
+
+    miniText.className = 'poe-mini-text';
+
+    miniText.style.cssText = 'font-variant-numeric: tabular-nums;';
+
+    mini.appendChild(miniDot);
+    mini.appendChild(miniText);
 
     /*****
      * 토글 스위치
@@ -752,7 +839,7 @@ text-align: right;
     details.appendChild(grid);
     details.appendChild(footer);
 
-    panel.appendChild(caption);
+    panel.appendChild(header);
     panel.appendChild(allSw.row);
     panel.appendChild(tabSw.row);
     panel.appendChild(rearmSw.row);
@@ -763,6 +850,7 @@ text-align: right;
     panel.appendChild(details);
 
     overlay.appendChild(panel);
+    overlay.appendChild(mini);
 
     // 오버레이가 못 붙어도 알림/텔레포트는 계속 동작해야 한다.
     // (status 는 분리된 노드로 남아 updateStatus 가 그대로 쓴다.)
@@ -839,6 +927,24 @@ text-align: right;
 
     };
 
+    miniBtn.onclick = (e) => {
+
+        if (e && e.stopPropagation) e.stopPropagation();
+
+        if (swallowClickAfterDrag()) return;
+
+        setMini(true);
+
+    };
+
+    mini.onclick = () => {
+
+        if (swallowClickAfterDrag()) return;
+
+        setMini(false);
+
+    };
+
     detailBtn.onclick = () => {
 
         if (swallowClickAfterDrag()) return;
@@ -853,6 +959,46 @@ text-align: right;
 
         renderCollapsed();
         saveUiPrefs();
+
+    }
+
+    function setMini(state) {
+
+        uiMini = state;
+
+        renderMini();
+        saveUiPrefs();
+
+        // 크기가 바뀌었으니 창 안에 다시 가둔다 (우하단 기준이라 보통은 그대로다).
+        applyUiPos();
+
+    }
+
+    function renderMini() {
+
+        panel.style.display = uiMini ? 'none' : 'block';
+        mini.style.display = uiMini ? 'flex' : 'none';
+
+        if (!uiMini) return;
+
+        const active = hideoutActive();
+
+        let dot = C.faint;
+
+        if (active) dot = C.amber;
+        else if (pollEnabled) dot = C.green;
+
+        miniDot.style.background = dot;
+
+        const parts = [`이동 ${active ? 'ON' : 'OFF'}`];
+
+        if (pollEnabled) parts.push(`검색 ${pollSw.state.textContent}`);
+
+        miniText.textContent = parts.join(' · ');
+        miniText.style.color = active ? C.amber : C.text;
+
+        mini.style.border = active ? GLOW_BORDER : CARD_BORDER;
+        mini.style.background = active ? CARD_BG_ON : CARD_BG;
 
     }
 
@@ -897,8 +1043,10 @@ text-align: right;
 
         const { w, h } = viewport();
 
-        const pw = (panel && panel.offsetWidth) || PANEL_W;
-        const ph = (panel && panel.offsetHeight) || PANEL_H;
+        const shown = uiMini ? mini : panel;
+
+        const pw = (shown && shown.offsetWidth) || PANEL_W;
+        const ph = (shown && shown.offsetHeight) || PANEL_H;
 
         return {
             right: clamp(pos.right, 0, Math.max(0, w - pw)),
@@ -1095,6 +1243,8 @@ text-align: right;
         panel.style.background = active ? CARD_BG_ON : CARD_BG;
         panel.style.border = active ? GLOW_BORDER : CARD_BORDER;
         panel.style.boxShadow = active ? GLOW_SHADOW : CARD_SHADOW;
+
+        renderMini();
 
         renderDetailBtn();
 

@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         POE1&2 Alert (WS → XHR → alert)
-// @version      2026-12-20-002
+// @version      2026-12-24-001
 // @description  POE1/POE2 live search alert & auto hideout (+ 일반 검색 화면 주기 검색)
 // @match        https://poe.kakaogames.com/trade2/search/poe2/*/live
 // @match        https://poe.kakaogames.com/trade/search/*/live
 // @match        https://poe.kakaogames.com/trade2/search/poe2/*
 // @match        https://poe.kakaogames.com/trade/search/*
+// @match        https://www.pathofexile.com/trade2/search/poe2
+// @match        https://www.pathofexile.com/trade2/search/poe2/*
 // @run-at       document-start
 // @grant        GM_xmlhttpRequest
 // @grant        GM_notification
@@ -116,8 +118,10 @@
     // 헬스체크 응답이 이 시간 안에 안 오면 서버를 죽은 것으로 표시한다.
     const HEALTH_TIMEOUT_MS = 300;
 
-    // 탭 간 공유 상태. @match 가 모두 같은 오리진(poe.kakaogames.com)이라
-    // localStorage 하나로 POE1/POE2 탭까지 전부 묶인다.
+    // 탭 간 공유 상태. localStorage 는 오리진마다 따로라서, 같은 사이트의 탭끼리만
+    // 묶인다. 카카오(poe.kakaogames.com) 탭들은 POE1/POE2 까지 전부 하나로 묶이고,
+    // 영문(www.pathofexile.com) 탭들은 저희끼리 따로 묶인다 — 두 사이트 사이에는
+    // 모든 탭 스위치·쿨다운·주기 검색 간격이 공유되지 않는다.
     // storage 이벤트는 값을 바꾼 탭에서는 발화하지 않으므로 그대로 브로드캐스트로 쓴다.
     const LS_ARMED = 'poeAutoHideout.armed';            // '1' | '0'
     const LS_LAST_TELEPORT = 'poeAutoHideout.lastTeleport';  // epoch ms 문자열
